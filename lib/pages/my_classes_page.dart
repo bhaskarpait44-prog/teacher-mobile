@@ -5,6 +5,9 @@ import 'dart:convert';
 import '../providers/auth_provider.dart';
 import '../utils/constants.dart';
 import '../utils/helpers.dart';
+import '../utils/theme.dart';
+import '../widgets/app_ui.dart';
+import '../widgets/branded_loader.dart';
 import 'attendance_page.dart';
 
 class MyClassesPage extends StatefulWidget {
@@ -73,28 +76,10 @@ class _MyClassesPageState extends State<MyClassesPage> {
         child: RefreshIndicator(
           onRefresh: _fetchClasses,
           child: _isLoading
-              ? const Center(child: CircularProgressIndicator())
+              ? const BrandedLoader(message: 'Loading Classes...')
               : _errorMessage != null
-                  ? _buildErrorWidget()
+                  ? AppErrorState(message: _errorMessage!, onRetry: _fetchClasses)
                   : _buildClassGrid(),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildErrorWidget() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 48, color: Theme.of(context).colorScheme.error),
-            const SizedBox(height: 16),
-            Text(_errorMessage!, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            ElevatedButton(onPressed: _fetchClasses, child: const Text('Retry')),
-          ],
         ),
       ),
     );
@@ -102,75 +87,106 @@ class _MyClassesPageState extends State<MyClassesPage> {
 
   Widget _buildClassGrid() {
     if (_classes.isEmpty) {
-      return const Center(child: Text('No classes assigned to you.'));
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 80),
+          AppEmptyState(
+            icon: Icons.class_outlined,
+            title: 'No classes assigned yet',
+            subtitle: 'Your assigned classes and subjects will appear here.',
+          ),
+        ],
+      );
     }
 
     return GridView.builder(
       padding: const EdgeInsets.all(16),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
         crossAxisCount: 2,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
-        childAspectRatio: 1.1,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+        childAspectRatio: 0.96,
       ),
       itemCount: _classes.length,
       itemBuilder: (context, index) {
         final item = _classes[index];
         final colorScheme = Theme.of(context).colorScheme;
-        return Card(
-          child: InkWell(
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => ClassOverviewPage(
-                    classId: item['class_id'],
-                    sectionId: item['section_id'],
-                    className: item['class_name'],
-                    sectionName: item['section_name'],
-                    isClassTeacher: item['is_class_teacher'] ?? false,
-                  ),
+        final isCT = item['is_class_teacher'] == true;
+        final accent = isCT ? colorScheme.primary : AppTheme.subjectColorFor(item['subject_name'] ?? item['class_id']);
+
+        return AppSurfaceCard(
+          margin: EdgeInsets.zero,
+          padding: const EdgeInsets.all(14),
+          accentColor: accent,
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => ClassOverviewPage(
+                  classId: item['class_id'],
+                  sectionId: item['section_id'],
+                  className: item['class_name'],
+                  sectionName: item['section_name'],
+                  isClassTeacher: isCT,
                 ),
-              );
-            },
-            borderRadius: BorderRadius.circular(16),
-            child: Padding(
-              padding: const EdgeInsets.all(16.0),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+              ),
+            );
+          },
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  CircleAvatar(
-                    backgroundColor: colorScheme.primary.withValues(alpha: 0.1),
-                    child: Icon(Icons.class_rounded, color: colorScheme.primary),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(Icons.class_rounded, color: accent, size: 22),
                   ),
-                  const SizedBox(height: 12),
+                  if (isCT) AppStatusPill(label: 'CT', color: colorScheme.primary),
+                ],
+              ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
                   Text(
                     '${item['class_name']} ${item['section_name']}',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
                   ),
                   const SizedBox(height: 4),
                   if (item['subject_name'] != null)
                     Text(
                       item['subject_name'],
-                      style: TextStyle(color: colorScheme.primary, fontSize: 13, fontWeight: FontWeight.w500),
-                      textAlign: TextAlign.center,
+                      style: TextStyle(color: accent, fontSize: 12, fontWeight: FontWeight.w700),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     )
-                  else if (item['is_class_teacher'] == true)
-                    const Text(
+                  else if (isCT)
+                    Text(
                       'Class Teacher',
-                      style: TextStyle(color: Colors.orange, fontSize: 12, fontWeight: FontWeight.bold),
+                      style: TextStyle(color: colorScheme.primary, fontSize: 12, fontWeight: FontWeight.w700),
                     ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${item['student_count'] ?? 0} Students',
-                    style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 12),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Icon(Icons.people_outline_rounded, size: 13, color: colorScheme.onSurfaceVariant),
+                      const SizedBox(width: 4),
+                      Text(
+                        '${item['student_count'] ?? 0} Students',
+                        style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    ],
                   ),
                 ],
               ),
-            ),
+            ],
           ),
         );
       },

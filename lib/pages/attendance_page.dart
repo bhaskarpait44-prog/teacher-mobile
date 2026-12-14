@@ -6,6 +6,8 @@ import '../providers/auth_provider.dart';
 import '../utils/constants.dart';
 import '../utils/helpers.dart';
 import '../widgets/branded_loader.dart';
+import '../widgets/app_ui.dart';
+import '../utils/theme.dart';
 
 class AttendancePage extends StatefulWidget {
 
@@ -101,85 +103,167 @@ class _AttendancePageState extends State<AttendancePage> {
   }
 
   Widget _buildErrorWidget() {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.error_outline, size: 48, color: colorScheme.error),
-          const SizedBox(height: 16),
-          Text(_errorMessage!),
-          const SizedBox(height: 16),
-          ElevatedButton(onPressed: _fetchAttendanceStatus, child: const Text('Retry')),
-        ],
-      ),
-    );
+    return AppErrorState(message: _errorMessage!, onRetry: _fetchAttendanceStatus);
   }
 
   Widget _buildClassList() {
     if (_classes.isEmpty) {
-      return const Center(child: Text('No classes assigned to you.'));
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 80),
+          AppEmptyState(
+            icon: Icons.how_to_reg_rounded,
+            title: 'No classes assigned to you',
+            subtitle: 'Assigned classes for attendance will appear here.',
+          ),
+        ],
+      );
     }
 
+    final totalSections = _classes.length;
+    final markedSections = _classes.where((item) {
+      final total = int.tryParse(item['total_students']?.toString() ?? '0') ?? 0;
+      final marked = int.tryParse(item['marked_students']?.toString() ?? '0') ?? 0;
+      return total > 0 && marked >= total;
+    }).length;
+
     return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-      itemCount: _classes.length,
-      itemBuilder: (context, index) {
-        final item = _classes[index];
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
+      itemCount: _classes.length + 1,
+      itemBuilder: (context, idx) {
+        if (idx == 0) {
+          return Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: AppHeroBanner(
+              padding: const EdgeInsets.all(18),
+              borderRadius: 20,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          formatDate(DateTime.now().toIso8601String()),
+                          style: TextStyle(color: Colors.white.withValues(alpha: 0.82), fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '$markedSections of $totalSections Sections Marked',
+                          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          markedSections == totalSections && totalSections > 0
+                              ? 'All attendance submitted for today'
+                              : 'Tap any section below to mark or update',
+                          style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(Icons.fact_check_rounded, color: Colors.white, size: 28),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
+
+        final item = _classes[idx - 1];
         final total = int.tryParse(item['total_students']?.toString() ?? '0') ?? 0;
         final marked = int.tryParse(item['marked_students']?.toString() ?? '0') ?? 0;
         final bool isFullyMarked = marked >= total && total > 0;
+        final bool isCT = item['is_class_teacher'] == true;
+        final statusColor = isFullyMarked ? AppTheme.lightSuccess : AppTheme.lightWarning;
         final colorScheme = Theme.of(context).colorScheme;
+        final double progress = total > 0 ? (marked / total).clamp(0.0, 1.0) : 0.0;
 
-        return Card(
-          margin: const EdgeInsets.only(bottom: 12),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          child: ListTile(
-            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            leading: Container(
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: (isFullyMarked ? Colors.green : Colors.orange).withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Icon(
-                Icons.groups_rounded,
-                color: isFullyMarked ? Colors.green : Colors.orange,
-                size: 28,
-              ),
-            ),
-            title: Text(
-              '${item['class_name']} ${item['section_name']}',
-              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
-            ),
-            subtitle: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const SizedBox(height: 4),
-                Text('Marked: $marked/$total students'),
-                const SizedBox(height: 4),
-                LinearProgressIndicator(
-                  value: total > 0 ? marked / total : 0,
-                  backgroundColor: colorScheme.surfaceContainerHighest,
-                  color: isFullyMarked ? Colors.green : Colors.orange,
+        return AppSurfaceCard(
+          accentColor: statusColor,
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (context) => MarkAttendancePage(
+                  classId: item['class_id'],
+                  sectionId: item['section_id'],
+                  className: item['class_name'],
+                  sectionName: item['section_name'],
+                  isClassTeacher: isCT,
                 ),
-              ],
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => MarkAttendancePage(
-                    classId: item['class_id'],
-                    sectionId: item['section_id'],
-                    className: item['class_name'],
-                    sectionName: item['section_name'],
-                    isClassTeacher: item['is_class_teacher'] ?? false,
-                  ),
+              ),
+            ).then((_) => _fetchAttendanceStatus());
+          },
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
-              ).then((_) => _fetchAttendanceStatus());
-            },
+                child: Icon(
+                  isFullyMarked ? Icons.check_circle_rounded : Icons.groups_rounded,
+                  color: statusColor,
+                  size: 24,
+                ),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${item['class_name']} ${item['section_name']}',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                          ),
+                        ),
+                        if (isCT)
+                          AppStatusPill(label: 'CLASS TEACHER', color: colorScheme.primary),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          '$marked / $total students marked',
+                          style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant, fontWeight: FontWeight.w500),
+                        ),
+                        Text(
+                          total > 0 ? '${(progress * 100).round()}%' : '0%',
+                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: statusColor),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 6,
+                        backgroundColor: AppTheme.subtleSurface(context),
+                        color: statusColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Icon(Icons.chevron_right_rounded, color: colorScheme.onSurfaceVariant),
+            ],
           ),
         );
       },
@@ -452,22 +536,53 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
                               ),
                             ),
                           Expanded(
-                            child: ListView.separated(
-                              padding: const EdgeInsets.only(bottom: 100),
+                            child: ListView.builder(
+                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
                               itemCount: _students.length,
-                              separatorBuilder: (context, index) => const Divider(height: 1),
                               itemBuilder: (context, index) {
                                 final student = _students[index];
                                 final enrollmentId = student['enrollment_id'];
                                 final status = _attendance[enrollmentId];
+                                final statusColor = getStatusColor(status, context);
+                                final fullName = '${student['first_name']} ${student['last_name']}';
 
-                                return ListTile(
-                                  leading: CircleAvatar(
-                                    child: Text(getInitials('${student['first_name']} ${student['last_name']}')),
+                                return AppSurfaceCard(
+                                  margin: const EdgeInsets.only(bottom: 10),
+                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                  accentColor: statusColor,
+                                  child: Row(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 20,
+                                        backgroundColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+                                        child: Text(
+                                          getInitials(fullName),
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                            color: Theme.of(context).colorScheme.primary,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 12),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              fullName,
+                                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                            ),
+                                            Text(
+                                              'Roll: ${student['roll_number'] ?? 'N/A'}',
+                                              style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      _buildStatusChip(enrollmentId, status),
+                                    ],
                                   ),
-                                  title: Text('${student['first_name']} ${student['last_name']}'),
-                                  subtitle: Text('Roll: ${student['roll_number'] ?? 'N/A'}'),
-                                  trailing: _buildStatusChip(enrollmentId, status),
                                 );
                               },
                             ),
@@ -519,47 +634,81 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
   }
 
   Widget _buildHeader() {
+    final presentCount = _attendance.values.where((v) => v == 'present').length;
+    final absentCount = _attendance.values.where((v) => v == 'absent').length;
+    final lateCount = _attendance.values.where((v) => v == 'late').length;
+
     return Container(
-      padding: const EdgeInsets.all(16),
-      color: Theme.of(context).cardColor,
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardColor,
+        border: Border(bottom: BorderSide(color: AppTheme.borderColor(context))),
+      ),
+      child: Column(
         children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                formatDate(_selectedDate.toIso8601String()),
-                style: const TextStyle(fontWeight: FontWeight.bold),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    formatDate(_selectedDate.toIso8601String()),
+                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                  ),
+                  Text('${_students.length} Students', style: Theme.of(context).textTheme.bodySmall),
+                ],
               ),
-              Text('${_students.length} Students', style: Theme.of(context).textTheme.bodySmall),
+              if (widget.isClassTeacher)
+                Row(
+                  children: [
+                    OutlinedButton(
+                      onPressed: () {
+                        setState(() {
+                          for (var student in _students) {
+                            _attendance[student['enrollment_id']] = 'present';
+                          }
+                        });
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.lightSuccess,
+                        side: BorderSide(color: AppTheme.lightSuccess.withValues(alpha: 0.4)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        minimumSize: Size.zero,
+                      ),
+                      child: const Text('All P', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      onPressed: () {
+                        setState(() {
+                          for (var student in _students) {
+                            _attendance[student['enrollment_id']] = 'absent';
+                          }
+                        });
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.lightDanger,
+                        side: BorderSide(color: AppTheme.lightDanger.withValues(alpha: 0.4)),
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                        minimumSize: Size.zero,
+                      ),
+                      child: const Text('All A', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                    ),
+                  ],
+                ),
             ],
           ),
-          if (widget.isClassTeacher)
-            Row(
-              children: [
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      for (var student in _students) {
-                        _attendance[student['enrollment_id']] = 'present';
-                      }
-                    });
-                  },
-                  child: const Text('All P', style: TextStyle(color: Colors.green)),
-                ),
-                TextButton(
-                  onPressed: () {
-                    setState(() {
-                      for (var student in _students) {
-                        _attendance[student['enrollment_id']] = 'absent';
-                      }
-                    });
-                  },
-                  child: const Text('All A', style: TextStyle(color: Colors.red)),
-                ),
-              ],
-            ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              AppStatusPill(label: 'PRESENT: $presentCount', color: AppTheme.lightSuccess),
+              const SizedBox(width: 8),
+              AppStatusPill(label: 'ABSENT: $absentCount', color: AppTheme.lightDanger),
+              const SizedBox(width: 8),
+              AppStatusPill(label: 'LATE: $lateCount', color: AppTheme.lightWarning),
+            ],
+          ),
         ],
       ),
     );

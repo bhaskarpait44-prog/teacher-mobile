@@ -9,14 +9,14 @@ class BrandedLoader extends StatefulWidget {
 }
 
 class _BrandedLoaderState extends State<BrandedLoader> with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
+  late final AnimationController _controller;
 
   @override
   void initState() {
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(seconds: 1),
+      duration: const Duration(milliseconds: 1100),
     )..repeat();
   }
 
@@ -29,7 +29,7 @@ class _BrandedLoaderState extends State<BrandedLoader> with SingleTickerProvider
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    
+
     return Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -37,44 +37,48 @@ class _BrandedLoaderState extends State<BrandedLoader> with SingleTickerProvider
           Stack(
             alignment: Alignment.center,
             children: [
+              Container(
+                width: 68,
+                height: 68,
+                decoration: BoxDecoration(
+                  color: colorScheme.primary.withValues(alpha: 0.08),
+                  shape: BoxShape.circle,
+                ),
+              ),
               SizedBox(
-                width: 60,
-                height: 60,
+                width: 62,
+                height: 62,
                 child: CircularProgressIndicator(
                   strokeWidth: 3,
-                  valueColor: AlwaysStoppedAnimation<Color>(colorScheme.primary.withValues(alpha: 0.2)),
+                  value: 1,
+                  valueColor: AlwaysStoppedAnimation<Color>(colorScheme.primary.withValues(alpha: 0.16)),
                 ),
               ),
               RotationTransition(
                 turns: _controller,
-                child: Container(
-                  width: 60,
-                  height: 60,
-                  padding: const EdgeInsets.all(4),
+                child: SizedBox(
+                  width: 62,
+                  height: 62,
                   child: CircularProgressIndicator(
-                    strokeWidth: 4,
-                    value: 0.3, // Branded partial circle
+                    strokeWidth: 3.5,
+                    value: 0.32,
                     strokeCap: StrokeCap.round,
                     valueColor: AlwaysStoppedAnimation<Color>(colorScheme.primary),
                   ),
                 ),
               ),
-              Icon(
-                Icons.school_rounded,
-                color: colorScheme.primary,
-                size: 24,
-              ),
+              Icon(Icons.school_rounded, color: colorScheme.primary, size: 24),
             ],
           ),
           if (widget.message != null) ...[
-            const SizedBox(height: 24),
+            const SizedBox(height: 18),
             Text(
               widget.message!,
               style: TextStyle(
-                fontSize: 14,
+                fontSize: 13,
                 color: colorScheme.onSurfaceVariant,
-                fontWeight: FontWeight.w500,
-                letterSpacing: 0.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.2,
               ),
             ),
           ],

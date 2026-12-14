@@ -5,6 +5,9 @@ import 'dart:convert';
 import '../providers/auth_provider.dart';
 import '../utils/constants.dart';
 import '../utils/helpers.dart';
+import '../utils/theme.dart';
+import '../widgets/app_ui.dart';
+import '../widgets/branded_loader.dart';
 
 class LeavePage extends StatefulWidget {
   const LeavePage({super.key});
@@ -113,18 +116,21 @@ class _LeavePageState extends State<LeavePage> {
         child: RefreshIndicator(
           onRefresh: _fetchLeaveData,
           child: _isLoading
-              ? const Center(child: CircularProgressIndicator())
+              ? const BrandedLoader(message: 'Loading Leaves...')
               : _errorMessage != null
-                  ? _buildErrorWidget()
+                  ? AppErrorState(message: _errorMessage!, onRetry: _fetchLeaveData)
                   : SingleChildScrollView(
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           _buildBalanceSection(),
-                          const SizedBox(height: 32),
-                          const Text('My Applications', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 24),
+                          const AppSectionHeader(
+                            title: 'My Applications',
+                            icon: Icons.history_rounded,
+                          ),
                           const SizedBox(height: 12),
                           _buildLeaveList(),
                         ],
@@ -139,83 +145,107 @@ class _LeavePageState extends State<LeavePage> {
             MaterialPageRoute(builder: (context) => const ApplyLeavePage()),
           ).then((_) => _fetchLeaveData());
         },
-        label: const Text('Apply Leave'),
+        label: const Text('Apply Leave', style: TextStyle(fontWeight: FontWeight.w700)),
         icon: const Icon(Icons.add_rounded),
-      ),
-    );
-  }
-
-  Widget _buildErrorWidget() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 64, color: Theme.of(context).colorScheme.error),
-            const SizedBox(height: 16),
-            Text(_errorMessage!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 16)),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: _fetchLeaveData,
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
       ),
     );
   }
 
   Widget _buildBalanceSection() {
     if (_balances.isEmpty) return const SizedBox.shrink();
-    
+
+    const Map<String, Color> leaveColors = {
+      'casual': Color(0xFF0F766E),
+      'sick': Color(0xFF0284C7),
+      'emergency': Color(0xFFDC2626),
+      'earned': Color(0xFF059669),
+      'without_pay': Color(0xFF64748B),
+    };
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Leave Balance', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        const AppSectionHeader(title: 'Leave Quotas', icon: Icons.account_balance_wallet_rounded),
         const SizedBox(height: 12),
         SizedBox(
-          height: 120,
+          height: 132,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: _balances.length,
             separatorBuilder: (context, index) => const SizedBox(width: 12),
             itemBuilder: (context, index) {
               final b = _balances[index];
-              final allowed = b['total_allowed'] ?? 0;
-              final taken = b['used'] ?? 0;
-              final remaining = b['remaining'] ?? 0;
-              
-              Color borderColor = Colors.green;
-              if (remaining == 0) {
-                borderColor = Colors.red;
-              } else if (remaining <= 5) {
-                borderColor = Colors.orange;
-              }
+              final leaveKey = b['leave_type']?.toString().toLowerCase() ?? 'casual';
+              final allowed = num.tryParse(b['total_allowed']?.toString() ?? '0') ?? 0;
+              final taken = num.tryParse(b['used']?.toString() ?? '0') ?? 0;
+              final remaining = num.tryParse(b['remaining']?.toString() ?? '0') ?? 0;
+              final accent = leaveColors[leaveKey] ?? Theme.of(context).colorScheme.primary;
+              final double usagePct = allowed > 0 ? (taken / allowed).clamp(0.0, 1.0) : 0.0;
 
-              return Container(
-                width: 140,
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).cardColor,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: borderColor, width: 2),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      '$remaining',
-                      style: TextStyle(fontSize: 28, fontWeight: FontWeight.bold, color: Theme.of(context).colorScheme.primary),
-                    ),
-                    Text(
-                      b['leave_type'].toString().toUpperCase(),
-                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 4),
-                    Text('$taken of $allowed used', style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.onSurfaceVariant)),
-                  ],
+              return AppSurfaceCard(
+                margin: EdgeInsets.zero,
+                padding: const EdgeInsets.all(14),
+                borderRadius: 18,
+                accentColor: remaining <= 0 ? AppTheme.lightDanger : accent,
+                child: SizedBox(
+                  width: 126,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      AppStatusPill(
+                        label: leaveKey.replaceAll('_', ' ').toUpperCase(),
+                        color: accent,
+                      ),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text(
+                            '$remaining',
+                            style: TextStyle(
+                              fontSize: 28,
+                              fontWeight: FontWeight.w900,
+                              color: remaining <= 0 ? AppTheme.lightDanger : accent,
+                              height: 1,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'left',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(4),
+                            child: LinearProgressIndicator(
+                              value: usagePct,
+                              minHeight: 5,
+                              backgroundColor: AppTheme.subtleSurface(context),
+                              color: accent,
+                            ),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            '$taken / $allowed used',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w600,
+                              color: Theme.of(context).colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
               );
             },
@@ -227,16 +257,11 @@ class _LeavePageState extends State<LeavePage> {
 
   Widget _buildLeaveList() {
     if (_applications.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32.0),
-          child: Column(
-            children: [
-              Icon(Icons.beach_access_outlined, size: 48, color: Theme.of(context).colorScheme.outline),
-              const SizedBox(height: 12),
-              const Text('No applications found'),
-            ],
-          ),
+      return const AppSurfaceCard(
+        child: AppEmptyState(
+          icon: Icons.beach_access_outlined,
+          title: 'No leave applications yet',
+          subtitle: 'Tap Apply Leave below whenever you need time off.',
         ),
       );
     }
@@ -249,55 +274,78 @@ class _LeavePageState extends State<LeavePage> {
   Widget _buildLeaveCard(Map<String, dynamic> leave) {
     final status = leave['status']?.toString().toLowerCase();
     final colorScheme = Theme.of(context).colorScheme;
+    final statusColor = getStatusColor(status, context);
+    final note = leave['review_note'] ?? leave['remarks'];
+    final leaveLabel = leave['leave_type'].toString().replaceAll('_', ' ').toUpperCase();
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    return AppSurfaceCard(
+      accentColor: statusColor,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('$leaveLabel LEAVE', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              AppStatusPill(label: status?.toUpperCase() ?? 'N/A', color: statusColor),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: AppTheme.subtleSurface(context),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
               children: [
-                Text(leave['leave_type'].toString().toUpperCase(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: getStatusColor(status, context).withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
-                  ),
-                  child: Text(
-                    status?.toUpperCase() ?? 'N/A',
-                    style: TextStyle(color: getStatusColor(status, context), fontSize: 10, fontWeight: FontWeight.bold),
-                  ),
+                Icon(Icons.date_range_rounded, size: 15, color: colorScheme.primary),
+                const SizedBox(width: 8),
+                Text(
+                  '${formatDate(leave['from_date'])}  →  ${formatDate(leave['to_date'])}',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
                 ),
+                const Spacer(),
+                if (leave['days_count'] != null)
+                  Text(
+                    '${leave['days_count']}d',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 12, color: colorScheme.primary),
+                  ),
               ],
             ),
-            const SizedBox(height: 8),
-            Text(
-              '${formatDate(leave['from_date'])} to ${formatDate(leave['to_date'])}',
-              style: const TextStyle(fontWeight: FontWeight.w500),
-            ),
-            const SizedBox(height: 4),
-            Text('Reason: ${leave['reason']}', style: TextStyle(color: colorScheme.onSurfaceVariant)),
-            if (status == 'rejected' && leave['remarks'] != null) ...[
-              const SizedBox(height: 8),
-              Text('Remarks: ${leave['remarks']}', style: TextStyle(color: colorScheme.error, fontSize: 12)),
-            ],
-            if (status == 'pending') ...[
-              const Divider(),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => _cancelApplication(leave['id']),
-                  style: TextButton.styleFrom(foregroundColor: colorScheme.error),
-                  child: const Text('Cancel Application'),
-                ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            leave['reason']?.toString() ?? 'No reason provided',
+            style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 13, height: 1.4),
+          ),
+          if (note != null && note.toString().trim().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: statusColor.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(10),
               ),
-            ],
+              child: Text(
+                'Admin note: $note',
+                style: TextStyle(color: statusColor, fontSize: 12, fontWeight: FontWeight.w600),
+              ),
+            ),
           ],
-        ),
+          if (status == 'pending') ...[
+            const Divider(height: 20),
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => _cancelApplication(leave['id']),
+                icon: Icon(Icons.close_rounded, size: 16, color: colorScheme.error),
+                label: Text('Cancel Application', style: TextStyle(color: colorScheme.error, fontWeight: FontWeight.w700)),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

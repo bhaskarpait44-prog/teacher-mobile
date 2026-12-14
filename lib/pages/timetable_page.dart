@@ -6,7 +6,9 @@ import 'dart:async';
 import '../providers/auth_provider.dart';
 import '../utils/constants.dart';
 import '../widgets/branded_loader.dart';
+import '../widgets/app_ui.dart';
 import '../utils/helpers.dart';
+import '../utils/theme.dart';
 
 class TimetablePage extends StatefulWidget {
   const TimetablePage({super.key});
@@ -141,40 +143,36 @@ class _TimetablePageState extends State<TimetablePage> with TickerProviderStateM
     final colorScheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      backgroundColor: colorScheme.surface,
       appBar: AppBar(
-        elevation: 0,
-        backgroundColor: colorScheme.surface,
-        foregroundColor: colorScheme.onSurface,
-        title: const Text('My Schedule', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 22)),
+        title: const Text('My Schedule'),
         actions: [
           _buildFilterButton(),
           const SizedBox(width: 8),
         ],
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(60),
+          preferredSize: const Size.fromHeight(58),
           child: Container(
-            margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 10),
             padding: const EdgeInsets.all(4),
             decoration: BoxDecoration(
-              color: colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
-              borderRadius: BorderRadius.circular(16),
+              color: AppTheme.subtleSurface(context),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: AppTheme.borderColor(context)),
             ),
             child: TabBar(
               controller: _mainTabController,
+              dividerColor: Colors.transparent,
+              indicatorSize: TabBarIndicatorSize.tab,
               indicator: BoxDecoration(
                 color: colorScheme.primary,
-                borderRadius: BorderRadius.circular(12),
-                boxShadow: [
-                  BoxShadow(color: colorScheme.primary.withValues(alpha: 0.3), blurRadius: 8, offset: const Offset(0, 4)),
-                ],
+                borderRadius: BorderRadius.circular(10),
               ),
-              labelColor: colorScheme.onPrimary,
+              labelColor: Colors.white,
               unselectedLabelColor: colorScheme.onSurfaceVariant,
-              labelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+              labelStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
               tabs: const [
-                Tab(text: 'Routine'),
-                Tab(text: 'Exams'),
+                Tab(text: 'Weekly Routine'),
+                Tab(text: 'Exam Schedule'),
               ],
             ),
           ),
@@ -303,28 +301,30 @@ class _TimetablePageState extends State<TimetablePage> with TickerProviderStateM
 
   Widget _buildTimelineItem(dynamic period, bool isLive, bool isLast) {
     final colorScheme = Theme.of(context).colorScheme;
-    final accentColor = isLive ? colorScheme.primary : colorScheme.outline.withValues(alpha: 0.3);
+    final subjectColor = AppTheme.subjectColorFor(period['subject_id'] ?? period['subject_name']);
+    final accentColor = isLive ? colorScheme.primary : AppTheme.borderColor(context);
 
     return IntrinsicHeight(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: 70,
+            width: 68,
             child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Text(
                   formatTime12hr(period['start_time']),
                   style: TextStyle(
-                    fontWeight: isLive ? FontWeight.w900 : FontWeight.w600,
-                    fontSize: 13,
+                    fontWeight: isLive ? FontWeight.w900 : FontWeight.w700,
+                    fontSize: 12,
                     color: isLive ? colorScheme.primary : colorScheme.onSurface,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 3),
                 Text(
                   formatTime12hr(period['end_time']),
-                  style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant.withValues(alpha: 0.6)),
+                  style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant),
                 ),
               ],
             ),
@@ -334,64 +334,53 @@ class _TimetablePageState extends State<TimetablePage> with TickerProviderStateM
             child: Column(
               children: [
                 Container(
-                  width: 14,
-                  height: 14,
+                  width: 12,
+                  height: 12,
                   decoration: BoxDecoration(
-                    color: isLive ? colorScheme.primary : Colors.transparent,
-                    border: Border.all(color: accentColor, width: 2),
+                    color: isLive ? colorScheme.primary : subjectColor,
                     shape: BoxShape.circle,
                   ),
                 ),
                 if (!isLast)
-                  Expanded(child: Container(width: 2, color: accentColor.withValues(alpha: 0.3))),
+                  Expanded(child: Container(width: 2, color: accentColor)),
               ],
             ),
           ),
           Expanded(
-            child: Padding(
-              padding: const EdgeInsets.only(bottom: 24),
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: isLive ? colorScheme.primary.withValues(alpha: 0.05) : colorScheme.surface,
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(
-                    color: isLive ? colorScheme.primary.withValues(alpha: 0.2) : colorScheme.outline.withValues(alpha: 0.1),
-                  ),
-                  boxShadow: isLive ? [
-                    BoxShadow(color: colorScheme.primary.withValues(alpha: 0.05), blurRadius: 10, offset: const Offset(0, 4))
-                  ] : null,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Text(
-                            period['subject_name'],
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 16,
-                              color: isLive ? colorScheme.primary : colorScheme.onSurface,
-                            ),
+            child: AppSurfaceCard(
+              margin: const EdgeInsets.only(bottom: 16),
+              padding: const EdgeInsets.all(14),
+              accentColor: isLive ? colorScheme.primary : subjectColor,
+              borderColor: isLive ? colorScheme.primary.withValues(alpha: 0.45) : null,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          period['subject_name'] ?? 'Subject',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            fontSize: 15,
+                            color: isLive ? colorScheme.primary : colorScheme.onSurface,
                           ),
                         ),
-                        if (isLive)
-                          _buildBadge('LIVE', colorScheme.error),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        _buildInfoChip(Icons.school_outlined, '${period['class_name']} - ${period['section_name']}'),
-                        const SizedBox(width: 12),
-                        _buildInfoChip(Icons.meeting_room_outlined, period['room_number'] ?? 'N/A'),
-                      ],
-                    ),
-                  ],
-                ),
+                      ),
+                      if (isLive) _buildBadge('LIVE', colorScheme.error),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      _buildInfoChip(Icons.school_outlined, '${period['class_name']} - ${period['section_name']}'),
+                      _buildInfoChip(Icons.meeting_room_outlined, period['room_number'] ?? 'Room N/A'),
+                    ],
+                  ),
+                ],
               ),
             ),
           ),
@@ -590,24 +579,6 @@ class _TimetablePageState extends State<TimetablePage> with TickerProviderStateM
   }
 
   Widget _buildErrorWidget() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline_rounded, size: 80, color: Theme.of(context).colorScheme.error.withValues(alpha: 0.5)),
-            const SizedBox(height: 24),
-            Text(_errorMessage!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500)),
-            const SizedBox(height: 32),
-            ElevatedButton.icon(
-              onPressed: _fetchData,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Retry Connection'),
-            ),
-          ],
-        ),
-      ),
-    );
+    return AppErrorState(message: _errorMessage!, onRetry: _fetchData);
   }
 }

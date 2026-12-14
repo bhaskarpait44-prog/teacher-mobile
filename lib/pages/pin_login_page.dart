@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/dashboard_provider.dart';
+import '../utils/helpers.dart';
+import '../utils/theme.dart';
 import '../widgets/branded_loader.dart';
+import '../widgets/pin_pad.dart';
 
 class PinLoginPage extends StatefulWidget {
   const PinLoginPage({super.key});
@@ -12,7 +15,7 @@ class PinLoginPage extends StatefulWidget {
 }
 
 class _PinLoginPageState extends State<PinLoginPage> {
-  String _pin = "";
+  String _pin = '';
   String? _errorMessage;
   bool _isLoading = false;
 
@@ -23,7 +26,6 @@ class _PinLoginPageState extends State<PinLoginPage> {
         _errorMessage = null;
         _pin += number;
       });
-      
       if (_pin.length == 4) {
         _verifyPin();
       }
@@ -31,13 +33,11 @@ class _PinLoginPageState extends State<PinLoginPage> {
   }
 
   void _handleBackspace() {
-    if (_isLoading) return;
-    if (_pin.isNotEmpty) {
-      setState(() {
-        _errorMessage = null;
-        _pin = _pin.substring(0, _pin.length - 1);
-      });
-    }
+    if (_isLoading || _pin.isEmpty) return;
+    setState(() {
+      _errorMessage = null;
+      _pin = _pin.substring(0, _pin.length - 1);
+    });
   }
 
   Future<void> _verifyPin() async {
@@ -55,20 +55,45 @@ class _PinLoginPageState extends State<PinLoginPage> {
         },
       );
 
-      if (!success) {
+      if (!success && mounted) {
         setState(() {
           _errorMessage = 'Incorrect PIN. Please try again.';
-          _pin = "";
+          _pin = '';
           _isLoading = false;
         });
       }
-    } catch (e) {
-      setState(() {
-        _errorMessage = 'An error occurred. Please try again.';
-        _pin = "";
-        _isLoading = false;
-      });
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Unable to unlock. Please try again.';
+          _pin = '';
+          _isLoading = false;
+        });
+      }
     }
+  }
+
+  void _showForgotPinDialog() {
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Reset App PIN?', style: TextStyle(fontWeight: FontWeight.w800)),
+        content: const Text('You will be signed out and can create a new PIN after signing in with your password.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              Provider.of<AuthProvider>(context, listen: false).logout(context);
+            },
+            child: const Text('Sign Out'),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -79,189 +104,102 @@ class _PinLoginPageState extends State<PinLoginPage> {
     final userName = authProvider.user?['name'] ?? 'Teacher';
 
     return Scaffold(
-      backgroundColor: colorScheme.surface,
       body: SafeArea(
         child: Column(
           children: [
-            const SizedBox(height: 60),
-            // User Profile Section
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24),
-              child: Column(
-                children: [
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: colorScheme.primary.withValues(alpha: 0.1),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(
-                      Icons.person_rounded,
-                      size: 60,
-                      color: colorScheme.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  Text(
-                    'Welcome Back,',
-                    style: textTheme.bodyLarge?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                  Text(
-                    userName,
-                    style: textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Enter your 4-digit PIN to unlock',
-                    style: textTheme.bodyMedium?.copyWith(
-                      color: colorScheme.onSurfaceVariant,
-                    ),
+            const SizedBox(height: 36),
+            Container(
+              width: 78,
+              height: 78,
+              decoration: BoxDecoration(
+                gradient: AppTheme.heroGradient(context),
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: colorScheme.primary.withValues(alpha: 0.25),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
                   ),
                 ],
               ),
-            ),
-            
-            const Spacer(),
-            
-            // PIN Dots Display
-            if (_isLoading)
-              const BrandedLoader()
-            else
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: List.generate(4, (index) {
-                  final isActive = index < _pin.length;
-                  return Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 12),
-                    width: 20,
-                    height: 20,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: isActive ? colorScheme.primary : colorScheme.surfaceContainerHighest,
-                      border: Border.all(
-                        color: isActive ? colorScheme.primary : colorScheme.outlineVariant,
-                        width: 2,
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            
-            if (_errorMessage != null) ...[
-              const SizedBox(height: 24),
-              Text(
-                _errorMessage!,
-                style: TextStyle(color: colorScheme.error, fontWeight: FontWeight.w500),
-              ),
-            ],
-            
-            const Spacer(),
-            
-            // Numeric Keypad
-            Opacity(
-              opacity: _isLoading ? 0.5 : 1.0,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
-                child: Column(
-                  children: [
-                    _buildKeyboardRow(['1', '2', '3']),
-                    const SizedBox(height: 20),
-                    _buildKeyboardRow(['4', '5', '6']),
-                    const SizedBox(height: 20),
-                    _buildKeyboardRow(['7', '8', '9']),
-                    const SizedBox(height: 20),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                      children: [
-                        _buildForgotPinButton(),
-                        _buildKey('0'),
-                        _buildBackspaceKey(),
-                      ],
-                    ),
-                  ],
+              alignment: Alignment.center,
+              child: Text(
+                getInitials(userName),
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  color: Colors.white,
                 ),
               ),
             ),
-            const SizedBox(height: 20),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildKeyboardRow(List<String> keys) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-      children: keys.map((key) => _buildKey(key)).toList(),
-    );
-  }
-
-  Widget _buildKey(String label) {
-    return InkWell(
-      onTap: () => _handleNumberPress(label),
-      borderRadius: BorderRadius.circular(40),
-      child: Container(
-        width: 80,
-        height: 80,
-        alignment: Alignment.center,
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 28,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBackspaceKey() {
-    return InkWell(
-      onTap: _handleBackspace,
-      borderRadius: BorderRadius.circular(40),
-      child: Container(
-        width: 80,
-        height: 80,
-        alignment: Alignment.center,
-        child: const Icon(Icons.backspace_outlined, size: 28),
-      ),
-    );
-  }
-
-  Widget _buildForgotPinButton() {
-    return InkWell(
-      onTap: () {
-        showDialog(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Forgot PIN?'),
-            content: const Text('You will need to log in again with your email and password.'),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              TextButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  Provider.of<AuthProvider>(context, listen: false).logout(context);
-                },
-                child: const Text('Log Out'),
+            const SizedBox(height: 18),
+            Text(
+              'Welcome back',
+              style: textTheme.bodyMedium?.copyWith(fontSize: 13),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              userName,
+              style: textTheme.headlineSmall,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Enter your 4-digit PIN to unlock',
+              style: textTheme.bodyMedium?.copyWith(fontSize: 13),
+            ),
+            const Spacer(),
+            if (_isLoading)
+              const BrandedLoader(message: 'Unlocking...')
+            else
+              PinDots(filled: _pin.length, hasError: _errorMessage != null),
+            if (_errorMessage != null) ...[
+              const SizedBox(height: 18),
+              Container(
+                margin: const EdgeInsets.symmetric(horizontal: 32),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                decoration: BoxDecoration(
+                  color: colorScheme.error.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  _errorMessage!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: colorScheme.error,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ),
             ],
-          ),
-        );
-      },
-      borderRadius: BorderRadius.circular(40),
-      child: Container(
-        width: 80,
-        height: 80,
-        alignment: Alignment.center,
-        child: const Icon(Icons.help_outline_rounded, size: 28),
+            const Spacer(),
+            PinKeypad(
+              disabled: _isLoading,
+              onNumber: _handleNumberPress,
+              onBackspace: _handleBackspace,
+              leftAction: Tooltip(
+                message: 'Forgot PIN',
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: _showForgotPinDialog,
+                  child: SizedBox(
+                    width: 74,
+                    height: 74,
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.help_outline_rounded, size: 22, color: colorScheme.onSurfaceVariant),
+                        const SizedBox(height: 2),
+                        Text('Forgot', style: TextStyle(fontSize: 10, color: colorScheme.onSurfaceVariant)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+          ],
+        ),
       ),
     );
   }

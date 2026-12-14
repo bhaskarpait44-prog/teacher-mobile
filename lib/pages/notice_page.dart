@@ -4,6 +4,7 @@ import 'package:intl/intl.dart';
 import '../providers/auth_provider.dart';
 import '../providers/notice_provider.dart';
 import '../widgets/branded_loader.dart';
+import '../widgets/app_ui.dart';
 import '../utils/constants.dart';
 import '../utils/file_helper.dart';
 import 'create_notice_page.dart';
@@ -158,40 +159,14 @@ class _NoticePageState extends State<NoticePage> {
   }
 
   Widget _buildErrorView(String error) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 64, color: Theme.of(context).colorScheme.error),
-            const SizedBox(height: 16),
-            Text(error, textAlign: TextAlign.center),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _fetchNotices,
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
-      ),
-    );
+    return AppErrorState(message: error, onRetry: _fetchNotices);
   }
 
   Widget _buildEmptyView() {
-    final colorScheme = Theme.of(context).colorScheme;
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.notifications_off_outlined, size: 64, color: colorScheme.outline.withValues(alpha: 0.5)),
-          const SizedBox(height: 16),
-          Text(
-            'No notices found for this filter.',
-            style: TextStyle(fontSize: 16, color: colorScheme.onSurfaceVariant),
-          ),
-        ],
-      ),
+    return const AppEmptyState(
+      icon: Icons.notifications_off_outlined,
+      title: 'No notices found',
+      subtitle: 'Nothing matches the selected notice filter.',
     );
   }
 }
@@ -211,84 +186,73 @@ class _NoticeCard extends StatelessWidget {
 
     final color = _getTypeColor(priority);
 
-    return Card(
+    return AppSurfaceCard(
       margin: EdgeInsets.zero,
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: colorScheme.outlineVariant.withValues(alpha: 0.5)),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => _showNoticeDetails(context),
-        child: Container(
-          decoration: BoxDecoration(
-            border: !isRead 
-              ? Border(left: BorderSide(color: color, width: 4))
-              : null,
-          ),
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      padding: const EdgeInsets.all(16),
+      accentColor: !isRead ? color : null,
+      onTap: () => _showNoticeDetails(context),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
+                  AppStatusPill(label: priority.toUpperCase(), color: color),
+                  if (!isRead) ...[
+                    const SizedBox(width: 8),
+                    Container(
+                      width: 7,
+                      height: 7,
+                      decoration: BoxDecoration(color: colorScheme.primary, shape: BoxShape.circle),
                     ),
-                    child: Text(
-                      priority.toUpperCase(),
-                      style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      Text(
-                        formattedDate,
-                        style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 12),
-                      ),
-                      if (notice['can_manage'] == true) ...[
-                        const SizedBox(width: 8),
-                        GestureDetector(
-                          onTap: () => _confirmDelete(context),
-                          child: Icon(Icons.delete_outline, color: colorScheme.error, size: 18),
-                        ),
-                      ],
-                    ],
-                  ),
+                  ],
                 ],
               ),
-              const SizedBox(height: 12),
-              Text(
-                notice['title'] ?? 'No Title',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: !isRead ? FontWeight.bold : FontWeight.w500,
-                  color: colorScheme.onSurface,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                notice['body'] ?? '',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  color: colorScheme.onSurfaceVariant,
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(
-                'By: ${notice['posted_by_name'] ?? 'Admin'}',
-                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w500, color: colorScheme.onSurfaceVariant),
+              Row(
+                children: [
+                  Text(
+                    formattedDate,
+                    style: TextStyle(color: colorScheme.onSurfaceVariant, fontSize: 12, fontWeight: FontWeight.w500),
+                  ),
+                  if (notice['can_manage'] == true) ...[
+                    const SizedBox(width: 10),
+                    GestureDetector(
+                      onTap: () => _confirmDelete(context),
+                      child: Icon(Icons.delete_outline, color: colorScheme.error, size: 18),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),
-        ),
+          const SizedBox(height: 10),
+          Text(
+            notice['title'] ?? 'No Title',
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: !isRead ? FontWeight.w800 : FontWeight.w600,
+              color: colorScheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            notice['body'] ?? '',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              color: colorScheme.onSurfaceVariant,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            'By ${notice['posted_by_name'] ?? 'Admin'}',
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: colorScheme.onSurfaceVariant),
+          ),
+        ],
       ),
     );
   }

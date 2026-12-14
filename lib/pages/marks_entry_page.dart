@@ -5,6 +5,7 @@ import 'dart:convert';
 import '../providers/auth_provider.dart';
 import '../utils/constants.dart';
 import '../widgets/branded_loader.dart';
+import '../widgets/app_ui.dart';
 import '../utils/helpers.dart';
 
 class MarksEntryPage extends StatefulWidget {
@@ -95,29 +96,8 @@ class _MarksEntryPageState extends State<MarksEntryPage> {
           child: _isLoading
               ? const BrandedLoader(message: 'Loading Exams...')
               : _errorMessage != null
-                  ? _buildErrorWidget()
+                  ? AppErrorState(message: _errorMessage!, onRetry: _fetchExams)
                   : _buildExamList(),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildErrorWidget() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 64, color: Theme.of(context).colorScheme.error),
-            const SizedBox(height: 16),
-            Text(_errorMessage!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 16)),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: _fetchExams,
-              child: const Text('Retry'),
-            ),
-          ],
         ),
       ),
     );
@@ -125,7 +105,17 @@ class _MarksEntryPageState extends State<MarksEntryPage> {
 
   Widget _buildExamList() {
     if (_exams.isEmpty) {
-      return const Center(child: Text('No active exams found.'));
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 80),
+          AppEmptyState(
+            icon: Icons.assignment_outlined,
+            title: 'No active exams found',
+            subtitle: 'Assigned exams ready for marks entry will appear here.',
+          ),
+        ],
+      );
     }
 
     return ListView.builder(
@@ -133,50 +123,66 @@ class _MarksEntryPageState extends State<MarksEntryPage> {
       itemCount: _exams.length,
       itemBuilder: (context, index) {
         final exam = _exams[index];
-        return Card(
-          child: ExpansionTile(
-            title: Text(exam['exam_name'], style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text('Term: ${exam['term_name'] ?? 'N/A'}'),
-            children: (exam['subjects'] as List).map<Widget>((subject) {
-              return ListTile(
-                title: Text('${subject['subject_name']}'),
-                subtitle: Text('${subject['class_name']} ${subject['section_name']}'),
-                trailing: _buildStatusBadge(subject['entry_status']),
-                onTap: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) => EnterMarksDetailPage(
-                        examId: exam['exam_id'],
-                        subjectId: subject['subject_id'],
-                        classId: subject['class_id'],
-                        sectionId: subject['section_id'],
-                        subjectName: subject['subject_name'],
-                        className: '${subject['class_name']} ${subject['section_name']}',
-                        entryStatus: subject['entry_status'],
+        final subjects = exam['subjects'] as List;
+        final colorScheme = Theme.of(context).colorScheme;
+
+        return AppSurfaceCard(
+          padding: EdgeInsets.zero,
+          accentColor: colorScheme.primary,
+          child: Theme(
+            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+            child: ExpansionTile(
+              tilePadding: const EdgeInsets.fromLTRB(16, 6, 14, 6),
+              leading: Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: colorScheme.primary.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(Icons.assignment_rounded, color: colorScheme.primary, size: 20),
+              ),
+              title: Text(exam['exam_name'], style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+              subtitle: Text(
+                'Term: ${exam['term_name'] ?? 'N/A'} · ${subjects.length} subject${subjects.length == 1 ? '' : 's'}',
+                style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant),
+              ),
+              children: subjects.map<Widget>((subject) {
+                final statusColor = getStatusColor(subject['entry_status'], context);
+                return Column(
+                  children: [
+                    const Divider(height: 1),
+                    ListTile(
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+                      title: Text('${subject['subject_name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                      subtitle: Text('${subject['class_name']} ${subject['section_name']}', style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant)),
+                      trailing: AppStatusPill(
+                        label: subject['entry_status']?.toString().toUpperCase() ?? 'PENDING',
+                        color: statusColor,
                       ),
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => EnterMarksDetailPage(
+                              examId: exam['exam_id'],
+                              subjectId: subject['subject_id'],
+                              classId: subject['class_id'],
+                              sectionId: subject['section_id'],
+                              subjectName: subject['subject_name'],
+                              className: '${subject['class_name']} ${subject['section_name']}',
+                              entryStatus: subject['entry_status'],
+                            ),
+                          ),
+                        ).then((_) => _fetchExams());
+                      },
                     ),
-                  ).then((_) => _fetchExams());
-                },
-              );
-            }).toList(),
+                  ],
+                );
+              }).toList(),
+            ),
           ),
         );
       },
-    );
-  }
-
-  Widget _buildStatusBadge(String? status) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(
-        color: getStatusColor(status, context).withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-      ),
-      child: Text(
-        status?.toUpperCase() ?? 'PENDING',
-        style: TextStyle(color: getStatusColor(status, context), fontSize: 10, fontWeight: FontWeight.bold),
-      ),
     );
   }
 }

@@ -7,6 +7,9 @@ import 'package:file_picker/file_picker.dart';
 import '../providers/auth_provider.dart';
 import '../utils/constants.dart';
 import '../utils/file_helper.dart';
+import '../utils/theme.dart';
+import '../widgets/app_ui.dart';
+import '../widgets/branded_loader.dart';
 
 class StudyMaterialPage extends StatefulWidget {
   const StudyMaterialPage({super.key});
@@ -125,75 +128,91 @@ class _StudyMaterialPageState extends State<StudyMaterialPage> {
         child: RefreshIndicator(
           onRefresh: _fetchMaterials,
           child: _isLoading
-              ? const Center(child: CircularProgressIndicator())
+              ? const BrandedLoader(message: 'Loading Study Materials...')
               : _errorMessage != null
-                  ? _buildErrorWidget()
+                  ? AppErrorState(message: _errorMessage!, onRetry: _fetchMaterials)
                   : _buildMaterialsList(),
         ),
       ),
-      floatingActionButton: FloatingActionButton(
+      floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
           Navigator.push(
             context,
             MaterialPageRoute(builder: (context) => const CreateStudyMaterialPage()),
           ).then((_) => _fetchMaterials());
         },
-        child: const Icon(Icons.add_rounded),
-      ),
-    );
-  }
-
-  Widget _buildErrorWidget() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 64, color: Theme.of(context).colorScheme.error),
-            const SizedBox(height: 16),
-            Text(_errorMessage!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 16)),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: _fetchMaterials,
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
+        icon: const Icon(Icons.upload_file_rounded),
+        label: const Text('Upload Material', style: TextStyle(fontWeight: FontWeight.w700)),
       ),
     );
   }
 
   Widget _buildMaterialsList() {
     if (_materialsList.isEmpty) {
-      return const Center(child: Text('No study materials uploaded yet.'));
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: const [
+          SizedBox(height: 80),
+          AppEmptyState(
+            icon: Icons.library_books_outlined,
+            title: 'No study materials uploaded',
+            subtitle: 'Tap Upload Material below to share notes or PDFs.',
+          ),
+        ],
+      );
     }
 
     return ListView.builder(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
       itemCount: _materialsList.length,
       itemBuilder: (context, index) {
         final item = _materialsList[index];
+        final subjectColor = AppTheme.subjectColorFor(item['subject_name'] ?? item['id']);
+        final colorScheme = Theme.of(context).colorScheme;
 
-        return Card(
-          child: ListTile(
-            leading: const CircleAvatar(
-              backgroundColor: Colors.redAccent,
-              child: Icon(Icons.picture_as_pdf, color: Colors.white, size: 20),
-            ),
-            title: Text(item['title'], style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text('${item['class_name']} • ${item['subject_name']}'),
-            trailing: IconButton(
-              icon: const Icon(Icons.delete_outline, color: Colors.red),
-              onPressed: () => _deleteMaterial(item['id']),
-            ),
-            onTap: () {
-              final fileName = item['file_path']?.split('/').last ?? 'material_${item['id']}.pdf';
-              final url = item['file_path'].startsWith('http') 
-                  ? item['file_path'] 
-                  : '${ApiConstants.mediaUrl}/${item['file_path']}';
-              FileHelper.downloadAndOpenFile(context, url, fileName);
-            },
+        return AppSurfaceCard(
+          accentColor: subjectColor,
+          padding: const EdgeInsets.all(14),
+          onTap: () {
+            final fileName = item['file_path']?.split('/').last ?? 'material_${item['id']}.pdf';
+            final url = item['file_path'].startsWith('http')
+                ? item['file_path']
+                : '${ApiConstants.mediaUrl}/${item['file_path']}';
+            FileHelper.downloadAndOpenFile(context, url, fileName);
+          },
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(11),
+                decoration: BoxDecoration(
+                  color: AppTheme.lightDanger.withValues(alpha: 0.1),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(Icons.picture_as_pdf_rounded, color: AppTheme.lightDanger, size: 22),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item['title'] ?? 'Study Material',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '${item['class_name']} • ${item['subject_name']}',
+                      style: TextStyle(fontSize: 12, color: colorScheme.onSurfaceVariant, fontWeight: FontWeight.w500),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Delete Material',
+                icon: Icon(Icons.delete_outline_rounded, color: colorScheme.error),
+                onPressed: () => _deleteMaterial(item['id']),
+              ),
+            ],
           ),
         );
       },

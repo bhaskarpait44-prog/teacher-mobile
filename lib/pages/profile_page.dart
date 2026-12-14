@@ -5,6 +5,9 @@ import 'dart:convert';
 import '../providers/auth_provider.dart';
 import '../utils/constants.dart';
 import '../utils/helpers.dart';
+import '../utils/theme.dart';
+import '../widgets/app_ui.dart';
+import '../widgets/branded_loader.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -258,11 +261,10 @@ class _ProfilePageState extends State<ProfilePage> {
     final colorScheme = Theme.of(context).colorScheme;
     
     return Scaffold(
-      backgroundColor: colorScheme.surface,
       body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
+          ? const BrandedLoader(message: 'Loading Profile...')
           : _errorMessage != null
-              ? _buildErrorWidget()
+              ? AppErrorState(message: _errorMessage!, onRetry: _fetchProfile)
               : CustomScrollView(
                   physics: const BouncingScrollPhysics(),
                   slivers: [
@@ -375,14 +377,7 @@ class _ProfilePageState extends State<ProfilePage> {
         stretchModes: const [StretchMode.zoomBackground],
         background: Container(
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                colorScheme.primary,
-                colorScheme.primaryContainer,
-              ],
-            ),
+            gradient: AppTheme.heroGradient(context),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -390,19 +385,19 @@ class _ProfilePageState extends State<ProfilePage> {
               const SizedBox(height: 40),
               Container(
                 padding: const EdgeInsets.all(4),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.9),
                   shape: BoxShape.circle,
                 ),
                 child: CircleAvatar(
-                  radius: 50,
-                  backgroundColor: colorScheme.secondaryContainer,
+                  radius: 48,
+                  backgroundColor: AppTheme.lightPrimaryDark,
                   child: Text(
                     getInitials(name),
-                    style: TextStyle(
-                      fontSize: 36, 
-                      color: colorScheme.onSecondaryContainer, 
-                      fontWeight: FontWeight.w800
+                    style: const TextStyle(
+                      fontSize: 32,
+                      color: Colors.white,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
                 ),
@@ -449,14 +444,8 @@ class _ProfilePageState extends State<ProfilePage> {
     return Container(
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
-        borderRadius: BorderRadius.circular(24),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: AppTheme.borderColor(context)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -767,21 +756,6 @@ class _ProfilePageState extends State<ProfilePage> {
       child: Text(
         status?.toUpperCase() ?? 'PENDING',
         style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.bold),
-      ),
-    );
-  }
-
-  Widget _buildErrorWidget() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.error_outline_rounded, size: 64, color: Theme.of(context).colorScheme.error),
-          const SizedBox(height: 16),
-          Text(_errorMessage!, style: const TextStyle(fontSize: 16)),
-          const SizedBox(height: 24),
-          ElevatedButton(onPressed: _fetchProfile, child: const Text('Retry')),
-        ],
       ),
     );
   }

@@ -9,18 +9,23 @@ import '../utils/constants.dart';
 import '../utils/helpers.dart';
 import '../utils/file_helper.dart';
 import '../widgets/branded_loader.dart';
+import '../widgets/app_ui.dart';
+import '../utils/theme.dart';
 
 class HomeworkPage extends StatefulWidget {
   const HomeworkPage({super.key});
 
   @override
-  State<HomeworkPage> createState() => _HomeworkPageState();
+  State<HomeworkPage> createState() => HomeworkPageState();
 }
 
-class _HomeworkPageState extends State<HomeworkPage> {
+class HomeworkPageState extends State<HomeworkPage> {
   bool _isLoading = true;
   List<dynamic> _homeworkList = [];
   String? _errorMessage;
+  String _filter = 'all';
+
+  Future<void> refresh() => _fetchHomework();
 
   @override
   void initState() {
@@ -150,7 +155,7 @@ class _HomeworkPageState extends State<HomeworkPage> {
           child: _isLoading
               ? const BrandedLoader(message: 'Loading Homework...')
               : _errorMessage != null
-                  ? _buildErrorWidget()
+                  ? AppErrorState(message: _errorMessage!, onRetry: _fetchHomework)
                   : _buildHomeworkList(),
         ),
       ),
@@ -158,135 +163,259 @@ class _HomeworkPageState extends State<HomeworkPage> {
     );
   }
 
-  Widget _buildErrorWidget() {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 64, color: Theme.of(context).colorScheme.error),
-            const SizedBox(height: 16),
-            Text(_errorMessage!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 16)),
-            const SizedBox(height: 24),
-            ElevatedButton(
-              onPressed: _fetchHomework,
-              child: const Text('Retry'),
-            ),
-          ],
-        ),
-      ),
-    );
+  bool _isItemOverdue(dynamic item) {
+    final dueDate = DateTime.tryParse(item['due_date']?.toString() ?? '');
+    if (dueDate == null) return false;
+    final today = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+    return dueDate.isBefore(today) && item['workflow_status'] != 'completed';
   }
 
   Widget _buildHomeworkList() {
     if (_homeworkList.isEmpty) {
-      return const Center(child: Text('No homework assigned yet.'));
+      return ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        children: [
+          const SizedBox(height: 80),
+          const AppEmptyState(
+            icon: Icons.menu_book_rounded,
+            title: 'No homework assigned yet',
+            subtitle: 'Tap + Add Homework below to assign work to a class.',
+          ),
+        ],
+      );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 100),
-      itemCount: _homeworkList.length,
-      itemBuilder: (context, index) {
-        final item = _homeworkList[index];
-        final colorScheme = Theme.of(context).colorScheme;
-        final dueDate = DateTime.tryParse(item['due_date'] ?? '');
-        final bool isOverdue = dueDate != null && dueDate.isBefore(DateTime.now()) && item['workflow_status'] != 'completed';
+    final filtered = _homeworkList.where((item) {
+      final wf = item['workflow_status']?.toString().toLowerCase() ?? 'active';
+      if (_filter == 'overdue') return _isItemOverdue(item);
+      if (_filter == 'completed') return wf == 'completed';
+      if (_filter == 'active') return wf == 'active' && !_isItemOverdue(item);
+      return true;
+    }).toList();
 
-        return Card(
-          child: ExpansionTile(
-            title: Text(item['title'], style: const TextStyle(fontWeight: FontWeight.bold)),
-            subtitle: Text('${item['class_name']} ${item['section_name']} • ${item['subject_name']}'),
-            leading: Icon(
-              Icons.assignment_rounded,
-              color: getStatusColor(item['workflow_status'], context),
-            ),
+    return Column(
+      children: [
+        SizedBox(
+          height: 52,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             children: [
-              Padding(
-                padding: const EdgeInsets.all(16.0),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    if (item['description'] != null && item['description'].isNotEmpty) ...[
-                      const Text('Description:', style: TextStyle(fontWeight: FontWeight.bold)),
-                      Text(item['description']),
-                      const SizedBox(height: 12),
-                    ],
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text('Due Date', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                            Text(formatDate(item['due_date'])),
-                          ],
-                        ),
-                        if (isOverdue)
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                            decoration: BoxDecoration(color: colorScheme.error, borderRadius: BorderRadius.circular(4)),
-                            child: const Text('OVERDUE', style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold)),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Submissions: ${item['submitted_count']}/${item['student_count']}',
-                      style: const TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                    const SizedBox(height: 4),
-                    LinearProgressIndicator(
-                      value: item['student_count'] > 0 ? item['submitted_count'] / item['student_count'] : 0,
-                      backgroundColor: colorScheme.surfaceContainerHighest,
-                      color: colorScheme.primary,
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceAround,
-                      children: [
-                        _buildActionButton(Icons.edit_outlined, 'Edit', () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => CreateHomeworkPage(homework: item),
-                            ),
-                          ).then((_) => _fetchHomework());
-                        }),
-                        _buildActionButton(Icons.visibility_outlined, 'Submissions', () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) => HomeworkSubmissionsPage(
-                                homeworkId: item['id'],
-                                title: item['title'],
-                              ),
-                            ),
-                          );
-                        }),
-                        _buildActionButton(Icons.notifications_outlined, 'Remind', () => _sendReminder(item['id'])),
-                        _buildActionButton(Icons.delete_outline, 'Delete', () => _deleteHomework(item['id']), color: colorScheme.error),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
+              _buildFilterChip('All (${_homeworkList.length})', 'all'),
+              _buildFilterChip('Active', 'active'),
+              _buildFilterChip('Overdue', 'overdue'),
+              _buildFilterChip('Completed', 'completed'),
             ],
           ),
-        );
-      },
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? const AppEmptyState(
+                  icon: Icons.filter_alt_off_rounded,
+                  title: 'No matching homework',
+                  subtitle: 'Try switching the status filter above.',
+                )
+              : ListView.builder(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 100),
+                  itemCount: filtered.length,
+                  itemBuilder: (context, index) {
+                    final item = filtered[index];
+                    final colorScheme = Theme.of(context).colorScheme;
+                    final bool isOverdue = _isItemOverdue(item);
+                    final wfStatus = item['workflow_status']?.toString().toLowerCase() ?? 'active';
+                    final int studentCount = int.tryParse(item['student_count']?.toString() ?? '0') ?? 0;
+                    final int submittedCount = int.tryParse(item['submitted_count']?.toString() ?? '0') ?? 0;
+                    final double progress = studentCount > 0 ? (submittedCount / studentCount).clamp(0.0, 1.0) : 0.0;
+                    final subjectColor = AppTheme.subjectColorFor(item['subject_id'] ?? item['subject_name']);
+
+                    return AppSurfaceCard(
+                      padding: EdgeInsets.zero,
+                      accentColor: isOverdue ? colorScheme.error : subjectColor,
+                      child: Theme(
+                        data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                        child: ExpansionTile(
+                          tilePadding: const EdgeInsets.fromLTRB(16, 8, 14, 8),
+                          childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                          leading: Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: subjectColor.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(Icons.menu_book_rounded, color: subjectColor, size: 20),
+                          ),
+                          title: Text(
+                            item['title'] ?? 'Untitled Homework',
+                            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                          ),
+                          subtitle: Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    _miniChip('${item['class_name']} ${item['section_name']}', colorScheme.onSurfaceVariant, AppTheme.subtleSurface(context)),
+                                    _miniChip('${item['subject_name']}', subjectColor, subjectColor.withValues(alpha: 0.1)),
+                                    if (isOverdue)
+                                      _miniChip('OVERDUE', colorScheme.error, colorScheme.error.withValues(alpha: 0.12))
+                                    else
+                                      _miniChip(wfStatus.toUpperCase(), getStatusColor(wfStatus, context), getStatusColor(wfStatus, context).withValues(alpha: 0.1)),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: LinearProgressIndicator(
+                                          value: progress,
+                                          minHeight: 6,
+                                          backgroundColor: AppTheme.subtleSurface(context),
+                                          color: progress >= 0.8 ? AppTheme.lightSuccess : subjectColor,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      '$submittedCount/$studentCount',
+                                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: colorScheme.onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          children: [
+                            if (item['description'] != null && item['description'].toString().trim().isNotEmpty) ...[
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.subtleSurface(context),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  item['description'].toString(),
+                                  style: TextStyle(fontSize: 13, color: colorScheme.onSurfaceVariant, height: 1.4),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(Icons.event_outlined, size: 15, color: colorScheme.onSurfaceVariant),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      'Due: ${formatDate(item['due_date'])}',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: colorScheme.onSurface),
+                                    ),
+                                  ],
+                                ),
+                                Text(
+                                  '$submittedCount of $studentCount submitted',
+                                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: colorScheme.primary),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 14),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: _buildActionButton(Icons.edit_outlined, 'Edit', () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(builder: (context) => CreateHomeworkPage(homework: item)),
+                                    ).then((_) => _fetchHomework());
+                                  }),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _buildActionButton(Icons.visibility_outlined, 'Check', () {
+                                    Navigator.push(
+                                      context,
+                                      MaterialPageRoute(
+                                        builder: (context) => HomeworkSubmissionsPage(
+                                          homeworkId: item['id'],
+                                          title: item['title'],
+                                        ),
+                                      ),
+                                    );
+                                  }),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _buildActionButton(Icons.notifications_outlined, 'Remind', () => _sendReminder(item['id'])),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: _buildActionButton(Icons.delete_outline, 'Delete', () => _deleteHomework(item['id']), color: colorScheme.error),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFilterChip(String label, String value) {
+    final selected = _filter == value;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        onSelected: (isSelected) {
+          if (isSelected) setState(() => _filter = value);
+        },
+      ),
+    );
+  }
+
+  Widget _miniChip(String text, Color fg, Color bg) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+      child: Text(
+        text,
+        style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: fg),
+      ),
     );
   }
 
   Widget _buildActionButton(IconData icon, String label, VoidCallback onTap, {Color? color}) {
+    final effectiveColor = color ?? Theme.of(context).colorScheme.primary;
     return InkWell(
       onTap: onTap,
-      child: Column(
-        children: [
-          Icon(icon, size: 20, color: color ?? Theme.of(context).colorScheme.primary),
-          const SizedBox(height: 4),
-          Text(label, style: TextStyle(fontSize: 10, color: color ?? Theme.of(context).colorScheme.primary)),
-        ],
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 8),
+        decoration: BoxDecoration(
+          color: effectiveColor.withValues(alpha: 0.08),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: effectiveColor.withValues(alpha: 0.2)),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, size: 17, color: effectiveColor),
+            const SizedBox(height: 3),
+            Text(label, style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: effectiveColor)),
+          ],
+        ),
       ),
     );
   }
