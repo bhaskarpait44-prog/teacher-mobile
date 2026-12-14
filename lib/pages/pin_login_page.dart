@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:local_auth/local_auth.dart';
 import 'package:provider/provider.dart';
 import '../providers/auth_provider.dart';
 import '../providers/dashboard_provider.dart';
@@ -15,9 +17,120 @@ class PinLoginPage extends StatefulWidget {
 }
 
 class _PinLoginPageState extends State<PinLoginPage> {
+  final LocalAuthentication _localAuth = LocalAuthentication();
   String _pin = '';
   String? _errorMessage;
   bool _isLoading = false;
+  bool _biometricsAvailable = false;
+  bool _isBiometricAuthenticating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _initBiometrics());
+  }
+
+  Future<void> _initBiometrics() async {
+    try {
+      final isSupported = await _localAuth.isDeviceSupported();
+      final canCheck = await _localAuth.canCheckBiometrics;
+      final available = (isSupported && canCheck)
+          ? await _localAuth.getAvailableBiometrics()
+          : <BiometricType>[];
+      final enabled = isSupported && canCheck && available.isNotEmpty;
+
+      if (!mounted) return;
+      setState(() => _biometricsAvailable = enabled);
+
+      if (enabled) {
+        await _authenticateWithBiometrics(isAutoLaunch: true);
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() => _biometricsAvailable = false);
+      }
+    }
+  }
+
+  Future<void> _authenticateWithBiometrics({bool isAutoLaunch = false}) async {
+    if (_isLoading || _isBiometricAuthenticating || !_biometricsAvailable) return;
+
+    setState(() {
+      _isBiometricAuthenticating = true;
+      if (!isAutoLaunch) _errorMessage = null;
+    });
+
+    try {
+      final authenticated = await _localAuth.authenticate(
+        localizedReason: 'Scan your fingerprint to unlock',
+        biometricOnly: true,
+        persistAcrossBackgrounding: true,
+      );
+
+      if (!mounted) return;
+
+      if (authenticated) {
+        setState(() => _isLoading = true);
+        final authProvider = Provider.of<AuthProvider>(context, listen: false);
+        final dashboardProvider = Provider.of<DashboardProvider>(context, listen: false);
+        await authProvider.unlockWithBiometrics(
+          onSuccess: () async {
+            if (authProvider.token != null) {
+              await dashboardProvider.fetchDashboardData(authProvider.token!);
+            }
+          },
+        );
+      }
+    } on LocalAuthException catch (e) {
+      if (!mounted) return;
+      switch (e.code) {
+        case LocalAuthExceptionCode.userCanceled:
+        case LocalAuthExceptionCode.systemCanceled:
+        case LocalAuthExceptionCode.timeout:
+        case LocalAuthExceptionCode.authInProgress:
+          break;
+        case LocalAuthExceptionCode.noBiometricsEnrolled:
+        case LocalAuthExceptionCode.noBiometricHardware:
+        case LocalAuthExceptionCode.noCredentialsSet:
+          setState(() => _biometricsAvailable = false);
+          break;
+        case LocalAuthExceptionCode.biometricHardwareTemporarilyUnavailable:
+          setState(() {
+            _isLoading = false;
+            _errorMessage = 'Fingerprint temporarily locked. Enter your 4-digit PIN.';
+          });
+          break;
+        default:
+          if (!isAutoLaunch) {
+            setState(() {
+              _isLoading = false;
+              _errorMessage = 'Fingerprint unlock failed. Please enter your 4-digit PIN.';
+            });
+          }
+          break;
+      }
+    } on PlatformException {
+      if (!mounted) return;
+      if (!isAutoLaunch) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = 'Unable to use fingerprint. Enter your 4-digit PIN.';
+        });
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        if (!isAutoLaunch) {
+          _errorMessage = 'Unable to unlock. Please try your 4-digit PIN.';
+        }
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isBiometricAuthenticating = false);
+      }
+    }
+  }
 
   void _handleNumberPress(String number) {
     if (_isLoading) return;
@@ -144,7 +257,9 @@ class _PinLoginPageState extends State<PinLoginPage> {
             ),
             const SizedBox(height: 6),
             Text(
-              'Enter your 4-digit PIN to unlock',
+              _biometricsAvailable
+                  ? 'Scan your fingerprint or enter your 4-digit PIN'
+                  : 'Enter your 4-digit PIN to unlock',
               style: textTheme.bodyMedium?.copyWith(fontSize: 13),
             ),
             const Spacer(),
@@ -169,6 +284,27 @@ class _PinLoginPageState extends State<PinLoginPage> {
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
                   ),
+                ),
+              ),
+            ],
+            if (_biometricsAvailable && !_isLoading) ...[
+              const SizedBox(height: 20),
+              OutlinedButton.icon(
+                onPressed: _isBiometricAuthenticating
+                    ? null
+                    : () => _authenticateWithBiometrics(isAutoLaunch: false),
+                icon: Icon(Icons.fingerprint_rounded, size: 22, color: colorScheme.primary),
+                label: Text(
+                  'Use Fingerprint',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: colorScheme.primary,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+                  side: BorderSide(color: colorScheme.primary.withValues(alpha: 0.35)),
                 ),
               ),
             ],

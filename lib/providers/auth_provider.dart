@@ -100,6 +100,14 @@ class AuthProvider with ChangeNotifier {
     return false;
   }
 
+  Future<void> unlockWithBiometrics({Future<void> Function()? onSuccess}) async {
+    if (onSuccess != null) {
+      await onSuccess();
+    }
+    _isPinAuthenticated = true;
+    notifyListeners();
+  }
+
   Future<void> logout(BuildContext context) async {
     try {
       final dashboardProvider = Provider.of<DashboardProvider>(context, listen: false);

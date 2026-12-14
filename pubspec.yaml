@@ -28,6 +28,7 @@ dependencies:
   path_provider: ^2.1.5
   open_filex: ^4.7.0
   mobile_scanner: ^5.1.1
+  local_auth: ^3.0.0
 
 dev_dependencies:
 

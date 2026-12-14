@@ -183,6 +183,7 @@ class _AttendancePageState extends State<AttendancePage> {
         final marked = int.tryParse(item['marked_students']?.toString() ?? '0') ?? 0;
         final bool isFullyMarked = marked >= total && total > 0;
         final bool isCT = item['is_class_teacher'] == true;
+        final bool isInvig = item['is_invigilator_today'] == true;
         final statusColor = isFullyMarked ? AppTheme.lightSuccess : AppTheme.lightWarning;
         final colorScheme = Theme.of(context).colorScheme;
         final double progress = total > 0 ? (marked / total).clamp(0.0, 1.0) : 0.0;
@@ -199,6 +200,7 @@ class _AttendancePageState extends State<AttendancePage> {
                   className: item['class_name'],
                   sectionName: item['section_name'],
                   isClassTeacher: isCT,
+                  isInvigilator: isInvig,
                 ),
               ),
             ).then((_) => _fetchAttendanceStatus());
@@ -231,7 +233,9 @@ class _AttendancePageState extends State<AttendancePage> {
                           ),
                         ),
                         if (isCT)
-                          AppStatusPill(label: 'CLASS TEACHER', color: colorScheme.primary),
+                          AppStatusPill(label: 'CLASS TEACHER', color: colorScheme.primary)
+                        else if (isInvig)
+                          const AppStatusPill(label: 'INVIGILATOR', color: AppTheme.lightWarning),
                       ],
                     ),
                     const SizedBox(height: 6),
@@ -277,6 +281,7 @@ class MarkAttendancePage extends StatefulWidget {
   final String className;
   final String sectionName;
   final bool isClassTeacher;
+  final bool isInvigilator;
 
   const MarkAttendancePage({
     super.key,
@@ -285,6 +290,7 @@ class MarkAttendancePage extends StatefulWidget {
     required this.className,
     required this.sectionName,
     required this.isClassTeacher,
+    this.isInvigilator = false,
   });
 
   @override
@@ -299,9 +305,27 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
   DateTime _selectedDate = DateTime.now();
   String? _errorMessage;
   bool _requiresReason = false;
+  bool _alreadyMarked = false;
   bool _isHoliday = false;
+  bool _isNonWorkingDay = false;
+  bool _isOnLeave = false;
   String? _holidayName;
+  String _searchQuery = '';
   final _reasonController = TextEditingController();
+  final _searchController = TextEditingController();
+
+  static const List<String> _quickReasons = [
+    'Wrong status marked earlier',
+    'Student arrived late to class',
+    'Correction after checking register',
+    'Medical or office correction',
+  ];
+
+  bool get _canMark => widget.isClassTeacher || widget.isInvigilator;
+  bool get _markingBlocked => _isHoliday || _isNonWorkingDay || _isOnLeave;
+
+  String _formatLocalYmd(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
 
   @override
   void initState() {
@@ -312,6 +336,7 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
   @override
   void dispose() {
     _reasonController.dispose();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -325,8 +350,8 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
       final token = authProvider.token;
-      final dateStr = _selectedDate.toIso8601String().split('T')[0];
-      
+      final dateStr = _formatLocalYmd(_selectedDate);
+
       final response = await http.get(
         Uri.parse('${ApiConstants.baseUrl}/teacher/attendance/students?class_id=${widget.classId}&section_id=${widget.sectionId}&date=$dateStr'),
         headers: {'Authorization': 'Bearer $token'},
@@ -338,9 +363,14 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
           setState(() {
             _students = data['data']['students'] ?? [];
             _requiresReason = data['data']['requires_reason'] ?? false;
+            _alreadyMarked = data['data']['already_marked'] == true;
             _isHoliday = data['data']['is_holiday'] ?? false;
+            _isNonWorkingDay = data['data']['is_non_working_day'] ?? false;
+            _isOnLeave = data['data']['is_on_leave'] ?? false;
             _holidayName = data['data']['holiday']?['name'];
+            _reasonController.clear();
 
+            _attendance.clear();
             for (var student in _students) {
               _attendance[student['enrollment_id']] = student['status'] ?? 'present';
             }
@@ -348,12 +378,13 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
           });
         }
       } else {
+        final errData = jsonDecode(response.body);
         if (mounted) {
           setState(() {
             if (response.statusCode == 403) {
-              _errorMessage = 'Only the assigned class teacher is eligible to mark or edit attendance.';
+              _errorMessage = errData['message'] ?? 'Only the assigned class teacher or today\'s invigilator is eligible.';
             } else {
-              _errorMessage = 'Failed to load students';
+              _errorMessage = errData['message'] ?? 'Failed to load students';
             }
             _isLoading = false;
           });
@@ -404,17 +435,136 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
     );
   }
 
-  Future<void> _submitAttendance() async {
-    if (!widget.isClassTeacher) {
+  Future<void> _onSubmitPressed() async {
+    if (!_canMark) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Only the class teacher is eligible to mark attendance.'), backgroundColor: Colors.red),
+        const SnackBar(content: Text('Only the class teacher or today\'s invigilator can mark attendance.'), backgroundColor: Colors.red),
       );
       return;
     }
 
-    if (_requiresReason && _reasonController.text.trim().isEmpty) {
+    if (_markingBlocked) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please provide a reason for marking/editing attendance')),
+        const SnackBar(content: Text('Attendance cannot be marked on a holiday, non-working day, or approved leave.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    if (_requiresReason) {
+      final confirmed = await _showReasonDialog();
+      if (!confirmed) return;
+    }
+
+    await _submitAttendance();
+  }
+
+  Future<bool> _showReasonDialog() async {
+    final result = await showDialog<bool>(
+      context: context,
+      barrierDismissible: !_isSaving,
+      builder: (dialogContext) {
+        final colorScheme = Theme.of(dialogContext).colorScheme;
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final currentText = _reasonController.text.trim();
+            final remaining = 10 - currentText.length;
+            final isReady = remaining <= 0;
+
+            return AlertDialog(
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+              title: Text(
+                _alreadyMarked ? 'Why are you updating attendance?' : 'Why are you marking past attendance?',
+                style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _alreadyMarked
+                          ? 'Attendance for this date is already saved. Tap a quick reason below or type a short note to keep a record.'
+                          : 'You are marking attendance for a past date. Tap a quick reason below or type a short note before saving.',
+                      style: TextStyle(fontSize: 13, color: colorScheme.onSurfaceVariant, height: 1.4),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Quick reasons (tap one):',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700, color: colorScheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _quickReasons.map((preset) {
+                        final selected = currentText == preset;
+                        return ChoiceChip(
+                          label: Text(preset, style: const TextStyle(fontSize: 12)),
+                          selected: selected,
+                          onSelected: (_) {
+                            _reasonController.text = preset;
+                            setDialogState(() {});
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: _reasonController,
+                      maxLines: 3,
+                      autofocus: true,
+                      onChanged: (_) => setDialogState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Reason note',
+                        hintText: 'Example: Student arrived late, or marked absent by mistake...',
+                        helperText: isReady
+                            ? 'Looks good — ready to save'
+                            : 'Please type $remaining more letter${remaining == 1 ? '' : 's'}',
+                        helperStyle: TextStyle(
+                          color: isReady ? AppTheme.lightSuccess : AppTheme.lightWarning,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(false),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  onPressed: isReady ? () => Navigator.of(dialogContext).pop(true) : null,
+                  child: Text(_alreadyMarked ? 'Save & Update' : 'Save Attendance'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    return result == true;
+  }
+
+  Future<void> _submitAttendance() async {
+    if (!_canMark) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Only the class teacher or today\'s invigilator can mark attendance.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    if (_markingBlocked) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Attendance cannot be marked on a holiday, non-working day, or approved leave.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    if (_requiresReason && _reasonController.text.trim().length < 10) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Reason must be at least 10 characters when editing or marking past attendance.')),
       );
       return;
     }
@@ -439,7 +589,7 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
         body: jsonEncode({
           'class_id': widget.classId,
           'section_id': widget.sectionId,
-          'date': _selectedDate.toIso8601String().split('T')[0],
+          'date': _formatLocalYmd(_selectedDate),
           'records': records,
           'reason': _reasonController.text.trim(),
         }),
@@ -479,11 +629,20 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final filteredStudents = _searchQuery.trim().isEmpty
+        ? _students
+        : _students.where((s) {
+            final q = _searchQuery.trim().toLowerCase();
+            final name = '${s['first_name'] ?? ''} ${s['last_name'] ?? ''}'.toLowerCase();
+            final roll = '${s['roll_number'] ?? ''}'.toLowerCase();
+            return name.contains(q) || roll.contains(q);
+          }).toList();
+
     return Scaffold(
       appBar: AppBar(
         title: Text('${widget.className} - ${widget.sectionName}'),
         actions: [
-          if (widget.isClassTeacher)
+          if (_canMark)
             IconButton(
               icon: const Icon(Icons.calendar_month_rounded),
               onPressed: () async {
@@ -503,94 +662,119 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
       ),
       body: SafeArea(
         child: _isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : !widget.isClassTeacher
+            ? const BrandedLoader(message: 'Loading Students...')
+            : !_canMark
                 ? _buildUnauthorizedView()
                 : _errorMessage != null
-                    ? _buildErrorView()
+                    ? AppErrorState(message: _errorMessage!, onRetry: _fetchStudents)
                     : Column(
                         children: [
                           _buildHeader(),
-                          if (_isHoliday)
+                          if (_isHoliday || _isNonWorkingDay || _isOnLeave)
                             Container(
                               width: double.infinity,
-                              padding: const EdgeInsets.all(12),
-                              color: colorScheme.surfaceContainerHighest,
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                              color: colorScheme.error.withValues(alpha: 0.1),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.info_outline, color: Colors.blue),
+                                  Icon(Icons.block_rounded, color: colorScheme.error, size: 18),
                                   const SizedBox(width: 8),
-                                  Text('Holiday: $_holidayName', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.blue)),
+                                  Expanded(
+                                    child: Text(
+                                      _isHoliday
+                                          ? 'Holiday: ${_holidayName ?? 'School Holiday'} (marking disabled)'
+                                          : _isNonWorkingDay
+                                              ? 'Non-working day (marking disabled)'
+                                              : 'You have an approved leave on this date',
+                                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12, color: colorScheme.error),
+                                    ),
+                                  ),
                                 ],
                               ),
                             ),
-                          if (_requiresReason)
-                            Padding(
-                              padding: const EdgeInsets.all(16.0),
-                              child: TextField(
-                                controller: _reasonController,
-                                decoration: const InputDecoration(
-                                  labelText: 'Reason for marking/editing',
-                                  prefixIcon: Icon(Icons.comment_rounded),
-                                ),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                            child: TextField(
+                              controller: _searchController,
+                              onChanged: (val) => setState(() => _searchQuery = val),
+                              decoration: InputDecoration(
+                                hintText: 'Search student name or roll no…',
+                                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                                suffixIcon: _searchQuery.isNotEmpty
+                                    ? IconButton(
+                                        icon: const Icon(Icons.close_rounded, size: 18),
+                                        onPressed: () {
+                                          _searchController.clear();
+                                          setState(() => _searchQuery = '');
+                                        },
+                                      )
+                                    : null,
+                                isDense: true,
                               ),
                             ),
+                          ),
                           Expanded(
-                            child: ListView.builder(
-                              padding: const EdgeInsets.fromLTRB(16, 12, 16, 100),
-                              itemCount: _students.length,
-                              itemBuilder: (context, index) {
-                                final student = _students[index];
-                                final enrollmentId = student['enrollment_id'];
-                                final status = _attendance[enrollmentId];
-                                final statusColor = getStatusColor(status, context);
-                                final fullName = '${student['first_name']} ${student['last_name']}';
+                            child: filteredStudents.isEmpty
+                                ? const AppEmptyState(
+                                    icon: Icons.search_off_rounded,
+                                    title: 'No matching students',
+                                    subtitle: 'Try a different name or roll number.',
+                                  )
+                                : ListView.builder(
+                                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
+                                    itemCount: filteredStudents.length,
+                                    itemBuilder: (context, index) {
+                                      final student = filteredStudents[index];
+                                      final enrollmentId = student['enrollment_id'];
+                                      final status = _attendance[enrollmentId];
+                                      final statusColor = getStatusColor(status, context);
+                                      final fullName = '${student['first_name']} ${student['last_name']}';
 
-                                return AppSurfaceCard(
-                                  margin: const EdgeInsets.only(bottom: 10),
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                                  accentColor: statusColor,
-                                  child: Row(
-                                    children: [
-                                      CircleAvatar(
-                                        radius: 20,
-                                        backgroundColor: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
-                                        child: Text(
-                                          getInitials(fullName),
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w800,
-                                            color: Theme.of(context).colorScheme.primary,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(width: 12),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                      return AppSurfaceCard(
+                                        margin: const EdgeInsets.only(bottom: 10),
+                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                        accentColor: statusColor,
+                                        child: Row(
                                           children: [
-                                            Text(
-                                              fullName,
-                                              style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                            CircleAvatar(
+                                              radius: 20,
+                                              backgroundColor: colorScheme.primary.withValues(alpha: 0.12),
+                                              child: Text(
+                                                getInitials(fullName),
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: colorScheme.primary,
+                                                ),
+                                              ),
                                             ),
-                                            Text(
-                                              'Roll: ${student['roll_number'] ?? 'N/A'}',
-                                              style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant),
+                                            const SizedBox(width: 12),
+                                            Expanded(
+                                              child: Column(
+                                                crossAxisAlignment: CrossAxisAlignment.start,
+                                                children: [
+                                                  Text(
+                                                    fullName,
+                                                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                                                  ),
+                                                  Text(
+                                                    'Roll: ${student['roll_number'] ?? 'N/A'}',
+                                                    style: TextStyle(fontSize: 11, color: colorScheme.onSurfaceVariant),
+                                                  ),
+                                                ],
+                                              ),
                                             ),
+                                            _buildStatusChip(enrollmentId, status),
                                           ],
                                         ),
-                                      ),
-                                      _buildStatusChip(enrollmentId, status),
-                                    ],
+                                      );
+                                    },
                                   ),
-                                );
-                              },
-                            ),
                           ),
                         ],
                       ),
       ),
-      bottomNavigationBar: _isLoading || _errorMessage != null || !widget.isClassTeacher ? null : _buildBottomBar(),
+      bottomNavigationBar: _isLoading || _errorMessage != null || !_canMark ? null : _buildBottomBar(),
     );
   }
 
@@ -605,7 +789,7 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
             Icon(Icons.info_outline_rounded, size: 64, color: colorScheme.primary),
             const SizedBox(height: 16),
             const Text(
-              'Only the assigned class teacher is eligible to mark or edit attendance.',
+              'Only the assigned class teacher or today\'s invigilator is eligible to mark or edit attendance.',
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 16,
@@ -614,21 +798,6 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _buildErrorView() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          const Icon(Icons.error_outline_rounded, size: 48, color: Colors.red),
-          const SizedBox(height: 16),
-          Text(_errorMessage!, textAlign: TextAlign.center),
-          const SizedBox(height: 16),
-          ElevatedButton(onPressed: _fetchStudents, child: const Text('Retry')),
-        ],
       ),
     );
   }
@@ -653,13 +822,13 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    formatDate(_selectedDate.toIso8601String()),
+                    formatDate(_formatLocalYmd(_selectedDate)),
                     style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
                   ),
                   Text('${_students.length} Students', style: Theme.of(context).textTheme.bodySmall),
                 ],
               ),
-              if (widget.isClassTeacher)
+              if (_canMark && !_markingBlocked)
                 Row(
                   children: [
                     OutlinedButton(
@@ -715,7 +884,7 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
   }
 
   Widget _buildStatusChip(int enrollmentId, String? status) {
-    if (!widget.isClassTeacher) {
+    if (!_canMark || _markingBlocked) {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         decoration: BoxDecoration(
@@ -779,25 +948,27 @@ class _MarkAttendancePageState extends State<MarkAttendancePage> {
   }
 
   Widget _buildBottomBar() {
-    if (!widget.isClassTeacher) return const SizedBox.shrink();
+    if (!_canMark) return const SizedBox.shrink();
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Theme.of(context).cardColor,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, -5),
-          ),
-        ],
+        border: Border(top: BorderSide(color: AppTheme.borderColor(context))),
       ),
       child: SafeArea(
         child: ElevatedButton(
-          onPressed: _isSaving ? null : _submitAttendance,
+          onPressed: (_isSaving || _markingBlocked) ? null : _onSubmitPressed,
           child: _isSaving
-              ? const CircularProgressIndicator(color: Colors.white)
-              : const Text('Save Attendance'),
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
+                )
+              : Text(
+                  _markingBlocked
+                      ? 'Attendance Locked for Date'
+                      : (_alreadyMarked ? 'Update Attendance' : 'Save Attendance'),
+                ),
         ),
       ),
     );
@@ -855,10 +1026,19 @@ class _AttendanceReportsPageState extends State<AttendanceReportsPage> with Sing
         final data = jsonDecode(response.body);
         if (mounted) {
           setState(() {
-            final myClass = data['data']['my_class'] ?? [];
-            final subjectClasses = data['data']['subject_classes'] ?? [];
-            _classes = [...myClass, ...subjectClasses];
-            
+            final myClass = data['data']?['my_class'] ?? [];
+            final subjectClasses = data['data']?['subject_classes'] ?? [];
+            final seen = <String>{};
+            final merged = <dynamic>[];
+            for (final c in [...myClass, ...subjectClasses]) {
+              final key = '${c['class_id']}-${c['section_id']}';
+              if (!seen.contains(key)) {
+                seen.add(key);
+                merged.add(c);
+              }
+            }
+            _classes = merged;
+
             if (_classes.isNotEmpty) {
               _selectedClassId = _classes[0]['class_id'];
               _selectedSectionId = _classes[0]['section_id'];
@@ -880,10 +1060,26 @@ class _AttendanceReportsPageState extends State<AttendanceReportsPage> with Sing
 
   void _fetchActiveTabData() {
     switch (_tabController.index) {
-      case 0: _fetchRegister(); break;
-      case 1: _fetchSummary(); break;
-      case 2: _fetchThreshold(); break;
+      case 0:
+        _fetchRegister();
+        break;
+      case 1:
+        _fetchSummary();
+        break;
+      case 2:
+        _fetchThreshold();
+        break;
     }
+  }
+
+  (String, String) _monthDateRange() {
+    final from = '$_selectedYear-${_selectedMonth.toString().padLeft(2, '0')}-01';
+    final now = DateTime.now();
+    final daysInMonth = DateUtils.getDaysInMonth(_selectedYear, _selectedMonth);
+    final isCurrentMonth = _selectedYear == now.year && _selectedMonth == now.month;
+    final endDay = isCurrentMonth ? now.day : daysInMonth;
+    final to = '$_selectedYear-${_selectedMonth.toString().padLeft(2, '0')}-${endDay.toString().padLeft(2, '0')}';
+    return (from, to);
   }
 
   Future<void> _fetchRegister() async {
@@ -897,7 +1093,12 @@ class _AttendanceReportsPageState extends State<AttendanceReportsPage> with Sing
       );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        if (mounted) setState(() => _registerData = data['data'] ?? []);
+        final payload = data['data'];
+        if (mounted) {
+          setState(() {
+            _registerData = payload is Map ? (payload['students'] ?? []) : (payload ?? []);
+          });
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -914,13 +1115,19 @@ class _AttendanceReportsPageState extends State<AttendanceReportsPage> with Sing
     setState(() => _isLoadingData = true);
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
+      final (from, to) = _monthDateRange();
       final response = await http.get(
-        Uri.parse('${ApiConstants.baseUrl}/teacher/attendance/reports/summary?class_id=$_selectedClassId&section_id=$_selectedSectionId'),
+        Uri.parse('${ApiConstants.baseUrl}/teacher/attendance/reports/summary?class_id=$_selectedClassId&section_id=$_selectedSectionId&from=$from&to=$to'),
         headers: {'Authorization': 'Bearer ${authProvider.token}'},
       );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        if (mounted) setState(() => _summaryData = data['data'] ?? []);
+        final payload = data['data'];
+        if (mounted) {
+          setState(() {
+            _summaryData = payload is Map ? (payload['students'] ?? []) : (payload ?? []);
+          });
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -933,16 +1140,23 @@ class _AttendanceReportsPageState extends State<AttendanceReportsPage> with Sing
   }
 
   Future<void> _fetchThreshold() async {
+    if (_selectedClassId == null) return;
     setState(() => _isLoadingData = true);
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
+      final (from, to) = _monthDateRange();
       final response = await http.get(
-        Uri.parse('${ApiConstants.baseUrl}/teacher/attendance/reports/below-threshold'),
+        Uri.parse('${ApiConstants.baseUrl}/teacher/attendance/reports/below-threshold?class_id=$_selectedClassId&section_id=$_selectedSectionId&from=$from&to=$to'),
         headers: {'Authorization': 'Bearer ${authProvider.token}'},
       );
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        if (mounted) setState(() => _thresholdData = data['data'] ?? []);
+        final payload = data['data'];
+        if (mounted) {
+          setState(() {
+            _thresholdData = payload is Map ? (payload['students'] ?? []) : (payload ?? []);
+          });
+        }
       }
     } catch (e) {
       if (mounted) {
@@ -969,16 +1183,22 @@ class _AttendanceReportsPageState extends State<AttendanceReportsPage> with Sing
         ),
       ),
       body: SafeArea(
-        child: _isLoadingClasses 
-          ? const Center(child: CircularProgressIndicator())
-          : TabBarView(
-              controller: _tabController,
-              children: [
-                _buildRegisterTab(),
-                _buildSummaryTab(),
-                _buildThresholdTab(),
-              ],
-            ),
+        child: _isLoadingClasses
+            ? const BrandedLoader(message: 'Loading Reports...')
+            : _classes.isEmpty
+                ? const AppEmptyState(
+                    icon: Icons.assessment_outlined,
+                    title: 'No classes assigned',
+                    subtitle: 'Attendance reports appear once classes are assigned.',
+                  )
+                : TabBarView(
+                    controller: _tabController,
+                    children: [
+                      _buildRegisterTab(),
+                      _buildSummaryTab(),
+                      _buildThresholdTab(),
+                    ],
+                  ),
       ),
     );
   }
@@ -1015,19 +1235,28 @@ class _AttendanceReportsPageState extends State<AttendanceReportsPage> with Sing
         _buildClassSelector(),
         _buildMonthYearPicker(),
         Expanded(
-          child: _isLoadingData 
-            ? const Center(child: CircularProgressIndicator())
-            : _registerData.isEmpty 
-              ? const Center(child: Text('No register data available'))
-              : _buildRegisterGrid(),
+          child: _isLoadingData
+              ? const BrandedLoader(message: 'Loading Register...')
+              : _registerData.isEmpty
+                  ? const AppEmptyState(
+                      icon: Icons.grid_off_rounded,
+                      title: 'No register data',
+                      subtitle: 'No enrolled students or attendance records for this month.',
+                    )
+                  : _buildRegisterGrid(),
         ),
       ],
     );
   }
 
   Widget _buildMonthYearPicker() {
+    final currentYear = DateTime.now().year;
+    final years = [currentYear - 1, currentYear, currentYear + 1];
+    if (!years.contains(_selectedYear)) years.add(_selectedYear);
+    years.sort();
+
     return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+      padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 6.0),
       child: Row(
         children: [
           Expanded(
@@ -1038,21 +1267,21 @@ class _AttendanceReportsPageState extends State<AttendanceReportsPage> with Sing
               onChanged: (val) {
                 if (val != null) {
                   setState(() => _selectedMonth = val);
-                  _fetchRegister();
+                  _fetchActiveTabData();
                 }
               },
             ),
           ),
-          const SizedBox(width: 16),
+          const SizedBox(width: 12),
           Expanded(
             child: DropdownButtonFormField<int>(
               initialValue: _selectedYear,
               decoration: const InputDecoration(labelText: 'Year', isDense: true),
-              items: List.generate(3, (i) => DropdownMenuItem(value: 2024 + i, child: Text('${2024 + i}'))),
+              items: years.map((y) => DropdownMenuItem(value: y, child: Text('$y'))).toList(),
               onChanged: (val) {
                 if (val != null) {
                   setState(() => _selectedYear = val);
-                  _fetchRegister();
+                  _fetchActiveTabData();
                 }
               },
             ),
@@ -1063,36 +1292,68 @@ class _AttendanceReportsPageState extends State<AttendanceReportsPage> with Sing
   }
 
   String getMonthName(int m) {
-    return ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m-1];
+    return const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1];
   }
 
   Widget _buildRegisterGrid() {
-    // Simplified Register Grid: Student Name | Status per day
+    final daysCount = DateUtils.getDaysInMonth(_selectedYear, _selectedMonth);
+    final monthPrefix = '$_selectedYear-${_selectedMonth.toString().padLeft(2, '0')}';
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: SingleChildScrollView(
         child: DataTable(
-          columnSpacing: 20,
+          columnSpacing: 18,
           columns: [
-            const DataColumn(label: Text('Student')),
-            ...List.generate(31, (i) => DataColumn(label: Text('${i + 1}', style: const TextStyle(fontSize: 10)))),
+            const DataColumn(label: Text('Student', style: TextStyle(fontWeight: FontWeight.w800))),
+            const DataColumn(label: Text('%', style: TextStyle(fontWeight: FontWeight.w800))),
+            ...List.generate(daysCount, (i) => DataColumn(label: Text('${i + 1}', style: const TextStyle(fontSize: 10)))),
           ],
           rows: _registerData.map<DataRow>((student) {
-            final attendance = student['attendance'] as Map<String, dynamic>;
+            final fullName = student['name']?.toString() ??
+                '${student['first_name'] ?? ''} ${student['last_name'] ?? ''}'.trim();
+            final recordsList = (student['records'] is List) ? student['records'] as List : const [];
+            final Map<String, String> byDate = {};
+            for (final rec in recordsList) {
+              if (rec is Map && rec['date'] != null && rec['status'] != null) {
+                byDate[rec['date'].toString().substring(0, 10)] = rec['status'].toString();
+              }
+            }
+            final pct = (student['percentage'] as num?)?.toDouble() ?? 0.0;
+
             return DataRow(
               cells: [
-                DataCell(Text(student['name'], style: const TextStyle(fontWeight: FontWeight.bold))),
-                ...List.generate(31, (i) {
-                  final status = attendance['${i + 1}'];
+                DataCell(Text(fullName.isEmpty ? 'Student' : fullName, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
+                DataCell(
+                  Text(
+                    '${pct.toStringAsFixed(0)}%',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 11,
+                      color: pct < 75 ? AppTheme.lightDanger : AppTheme.lightSuccess,
+                    ),
+                  ),
+                ),
+                ...List.generate(daysCount, (i) {
+                  final dateKey = '$monthPrefix-${(i + 1).toString().padLeft(2, '0')}';
+                  final status = byDate[dateKey];
+                  final label = status == 'present'
+                      ? 'P'
+                      : status == 'absent'
+                          ? 'A'
+                          : status == 'late'
+                              ? 'L'
+                              : status == 'half_day'
+                                  ? 'H'
+                                  : status == 'holiday'
+                                      ? 'HO'
+                                      : '·';
+                  final color = status == null ? Colors.grey : getStatusColor(status, context);
                   return DataCell(
                     Center(
                       child: Text(
-                        status == 'present' ? 'P' : (status == 'absent' ? 'A' : (status == 'late' ? 'L' : '-')),
-                        style: TextStyle(
-                          color: status == 'present' ? Colors.green : (status == 'absent' ? Colors.red : Colors.orange),
-                          fontWeight: FontWeight.bold,
-                          fontSize: 12,
-                        ),
+                        label,
+                        style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 11),
                       ),
                     ),
                   );
@@ -1109,71 +1370,136 @@ class _AttendanceReportsPageState extends State<AttendanceReportsPage> with Sing
     return Column(
       children: [
         _buildClassSelector(),
+        _buildMonthYearPicker(),
         Expanded(
-          child: _isLoadingData 
-            ? const Center(child: CircularProgressIndicator())
-            : _summaryData.isEmpty 
-              ? const Center(child: Text('No summary data available'))
-              : ListView.builder(
-                  padding: const EdgeInsets.all(16),
-                  itemCount: _summaryData.length,
-                  itemBuilder: (context, index) {
-                    final s = _summaryData[index];
-                    final perc = (s['percentage'] as num?)?.toDouble() ?? 0.0;
-                    return Card(
-                      child: ListTile(
-                        title: Text(s['name'], style: const TextStyle(fontWeight: FontWeight.bold)),
-                        subtitle: Text('P: ${s['present']} | A: ${s['absent']} | L: ${s['late']}'),
-                        trailing: SizedBox(
-                          width: 60,
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
+          child: _isLoadingData
+              ? const BrandedLoader(message: 'Loading Summary...')
+              : _summaryData.isEmpty
+                  ? const AppEmptyState(
+                      icon: Icons.bar_chart_rounded,
+                      title: 'No summary data',
+                      subtitle: 'Select another class or month.',
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                      itemCount: _summaryData.length,
+                      itemBuilder: (context, index) {
+                        final s = _summaryData[index];
+                        final perc = (s['percentage'] as num?)?.toDouble() ?? 0.0;
+                        final fullName = s['name']?.toString() ??
+                            '${s['first_name'] ?? ''} ${s['last_name'] ?? ''}'.trim();
+                        final color = perc < 75 ? AppTheme.lightDanger : AppTheme.lightSuccess;
+
+                        return AppSurfaceCard(
+                          accentColor: color,
+                          padding: const EdgeInsets.all(14),
+                          child: Row(
                             children: [
-                              Text('${perc.toStringAsFixed(1)}%', style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                color: perc < 75 ? Colors.red : Colors.green,
-                              )),
-                              LinearProgressIndicator(
-                                value: perc / 100,
-                                backgroundColor: Colors.grey[200],
-                                color: perc < 75 ? Colors.red : Colors.green,
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(fullName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'P: ${s['present'] ?? 0}  •  A: ${s['absent'] ?? 0}  •  L: ${s['late'] ?? 0}  •  HD: ${s['half_day'] ?? 0}',
+                                      style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              SizedBox(
+                                width: 66,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      '${perc.toStringAsFixed(1)}%',
+                                      style: TextStyle(fontWeight: FontWeight.w800, color: color, fontSize: 13),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(4),
+                                      child: LinearProgressIndicator(
+                                        value: (perc / 100).clamp(0.0, 1.0),
+                                        minHeight: 5,
+                                        backgroundColor: AppTheme.subtleSurface(context),
+                                        color: color,
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ],
                           ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
+                        );
+                      },
+                    ),
         ),
       ],
     );
   }
 
   Widget _buildThresholdTab() {
-    return _isLoadingData 
-      ? const Center(child: CircularProgressIndicator())
-      : _thresholdData.isEmpty 
-        ? const Center(child: Text('All students are above 75%! 🎉'))
-        : ListView.builder(
-            padding: const EdgeInsets.all(16),
-            itemCount: _thresholdData.length,
-            itemBuilder: (context, index) {
-              final t = _thresholdData[index];
-              final perc = (t['percentage'] as num?)?.toDouble() ?? 0.0;
-              return Card(
-                color: Colors.red[50],
-                child: ListTile(
-                  leading: const Icon(Icons.warning_amber_rounded, color: Colors.red),
-                  title: Text(t['name'], style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red)),
-                  subtitle: Text('${t['class_name']} ${t['section_name']}'),
-                  trailing: Text(
-                    '${perc.toStringAsFixed(1)}%',
-                    style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.red, fontSize: 16),
-                  ),
-                ),
-              );
-            },
-          );
+    return Column(
+      children: [
+        _buildClassSelector(),
+        _buildMonthYearPicker(),
+        Expanded(
+          child: _isLoadingData
+              ? const BrandedLoader(message: 'Checking Threshold...')
+              : _thresholdData.isEmpty
+                  ? const AppEmptyState(
+                      icon: Icons.verified_rounded,
+                      title: 'Everyone is above 75%',
+                      subtitle: 'No students are below the attendance threshold for this period.',
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                      itemCount: _thresholdData.length,
+                      itemBuilder: (context, index) {
+                        final t = _thresholdData[index];
+                        final perc = (t['percentage'] as num?)?.toDouble() ?? 0.0;
+                        final fullName = t['name']?.toString() ??
+                            '${t['first_name'] ?? ''} ${t['last_name'] ?? ''}'.trim();
+
+                        return AppSurfaceCard(
+                          accentColor: AppTheme.lightDanger,
+                          padding: const EdgeInsets.all(14),
+                          child: Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: AppTheme.lightDanger.withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Icon(Icons.warning_amber_rounded, color: AppTheme.lightDanger, size: 22),
+                              ),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(fullName, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+                                    Text(
+                                      'Roll: ${t['roll_number'] ?? 'N/A'}  •  Working days: ${t['total_days'] ?? 0}',
+                                      style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              AppStatusPill(
+                                label: '${perc.toStringAsFixed(1)}%',
+                                color: AppTheme.lightDanger,
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+        ),
+      ],
+    );
   }
 }
